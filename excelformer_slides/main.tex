@@ -1,0 +1,1337 @@
+% !TEX program = xelatex
+\documentclass[aspectratio=169,9pt]{beamer}
+
+% ==============================================================================
+% 1. NGÔN NGỮ & FONT CHỮ (XeLaTeX / Tectonic — hỗ trợ Tiếng Việt hoàn hảo)
+% ==============================================================================
+\usepackage{fontspec}
+\setsansfont{Liberation Sans}[
+  UprightFont    = *,
+  BoldFont       = * Bold,
+  ItalicFont     = * Italic,
+  BoldItalicFont = * Bold Italic
+]
+\setmainfont{Liberation Serif}
+\setmonofont{JetBrains Mono}[Scale=0.84]
+\usefonttheme{professionalfonts}
+
+\usepackage{amsmath, amssymb, amsfonts, mathtools}
+\usepackage{booktabs, multirow, array, colortbl}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, shapes.misc, fit, calc, backgrounds}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+% ==============================================================================
+% 2. BẢNG MÀU HỌC THUẬT HIỆN ĐẠI (Academic Navy + Teal + Warm Amber)
+% ==============================================================================
+\definecolor{Navy}{HTML}{14284B}
+\definecolor{NavyLight}{HTML}{234173}
+\definecolor{Teal}{HTML}{0E7C7B}
+\definecolor{TealSoft}{HTML}{E6F4F3}
+\definecolor{Amber}{HTML}{D96B27}
+\definecolor{AmberSoft}{HTML}{FDF2EA}
+\definecolor{Crimson}{HTML}{B83232}
+\definecolor{CrimsonSoft}{HTML}{FCECEC}
+\definecolor{SlateBg}{HTML}{F4F7FA}
+\definecolor{SlateBorder}{HTML}{D6E0EB}
+\definecolor{TextDark}{HTML}{1E293B}
+\definecolor{TextMuted}{HTML}{5B6B82}
+\definecolor{RowAlt}{HTML}{F7FAFC}
+\definecolor{HighlightRow}{HTML}{E6F4F3}
+
+% ==============================================================================
+% 3. THIẾT KẾ THEME BEAMER TỐI GIẢN, CHUẨN KHOA HỌC
+% ==============================================================================
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamersize{text margin left=0.6cm, text margin right=0.6cm}
+
+% Thu gọn khoảng trống quanh công thức toán trên slide
+\setlength{\abovedisplayskip}{3.5pt}
+\setlength{\belowdisplayskip}{3.5pt}
+\setlength{\abovedisplayshortskip}{2pt}
+\setlength{\belowdisplayshortskip}{2pt}
+
+\setbeamercolor{normal text}{fg=TextDark, bg=white}
+\setbeamercolor{structure}{fg=Navy}
+\setbeamercolor{frametitle}{fg=Navy, bg=white}
+\setbeamercolor{subtitle}{fg=Teal}
+\setbeamercolor{item}{fg=Teal}
+\setbeamercolor{subitem}{fg=NavyLight}
+
+\setbeamertemplate{itemize item}{\raisebox{0.12ex}{\tikz\fill[Teal] (0,0) circle (1.8pt);}}
+\setbeamertemplate{itemize subitem}{\raisebox{0.16ex}{\tikz\draw[NavyLight, thick] (0,0) circle (1.4pt);}}
+\setbeamertemplate{enumerate item}{\textcolor{Teal}{\bfseries\insertenumlabel.}}
+
+% Frametitle với thanh nhấn mảnh hiện đại
+\setbeamertemplate{frametitle}{%
+  \vspace{0.16cm}%
+  \begin{beamercolorbox}[wd=\textwidth, sep=0pt]{frametitle}%
+    {\large\bfseries\insertframetitle}%
+    \ifx\insertframesubtitle\@empty\else%
+      \\[0.04cm]{\scriptsize\color{TextMuted}\insertframesubtitle}%
+    \fi%
+  \end{beamercolorbox}%
+  \vspace{0.05cm}%
+  \begin{tikzpicture}
+    \fill[Navy] (0,0) rectangle (2.2cm, 1.3pt);
+    \fill[Teal] (2.2cm,0) rectangle (3.5cm, 1.3pt);
+    \fill[SlateBorder] (3.5cm,0) rectangle (\textwidth, 0.7pt);
+  \end{tikzpicture}%
+  \vspace{-0.15cm}%
+}
+
+% Footline tinh gọn
+\setbeamertemplate{footline}{%
+  \ifnum\theframenumber>1
+  \begin{tikzpicture}[remember picture, overlay]
+    \draw[SlateBorder, line width=0.5pt]
+      ([yshift=0.48cm]current page.south west) -- ([yshift=0.48cm]current page.south east);
+    \node[anchor=west, font=\scriptsize\color{TextMuted}]
+      at ([xshift=0.6cm, yshift=0.23cm]current page.south west)
+      {\textbf{ExcelFormer (KDD '24)} \;\textbar\; Khai phá dữ liệu \& Học máy — Khoa Toán - Cơ - Tin học, ĐH KHTN};
+    \node[anchor=east, font=\scriptsize\color{Navy}\bfseries]
+      at ([xshift=-0.6cm, yshift=0.23cm]current page.south east)
+      {\insertframenumber\,/\,\inserttotalframenumber};
+  \end{tikzpicture}%
+  \fi
+}
+
+% Section Divider tự động
+\AtBeginSection[]{
+  \begin{frame}[plain, noframenumbering]
+    \begin{tikzpicture}[remember picture, overlay]
+      \fill[Navy] (current page.south west) rectangle (current page.north east);
+      \fill[Teal] (current page.south west) rectangle ([xshift=0.45cm]current page.north west);
+      \node[anchor=west, text=Teal!55!white, font=\large\bfseries]
+        at ([xshift=1.4cm, yshift=1.3cm]current page.west)
+        {PHẦN 0\insertsectionnumber};
+      \node[anchor=west, text=white, font=\Huge\bfseries, text width=12.8cm, align=left]
+        at ([xshift=1.4cm, yshift=0.1cm]current page.west)
+        {\insertsectionhead};
+      \fill[Amber] ([xshift=1.4cm, yshift=-0.95cm]current page.west)
+        rectangle ([xshift=4.2cm, yshift=-1.04cm]current page.west);
+    \end{tikzpicture}
+  \end{frame}
+}
+
+% ==============================================================================
+% 4. CÁC HỘP TIỆN ÍCH (CARD / BADGE / MACRO)
+% ==============================================================================
+\newcommand{\hidmix}{\textbf{Hid-Mix}}
+\newcommand{\featmix}{\textbf{Feat-Mix}}
+
+\newcommand{\badge}[2][Teal]{%
+  \colorbox{#1}{\scriptsize\bfseries\color{white}\,#2\,}%
+}
+
+\newcommand{\softcard}[3][Navy]{%
+  \noindent\begin{tikzpicture}
+    \node[draw=SlateBorder, fill=SlateBg, rounded corners=4pt, inner sep=5.5pt, text width=\linewidth-14pt, align=left] (box) {%
+      {\footnotesize\bfseries\color{#1}#2}\\[2pt]
+      {\footnotesize\color{TextDark}#3}%
+    };
+    \fill[#1, rounded corners=1pt] (box.north west) rectangle ([xshift=2.8pt]box.south west);
+  \end{tikzpicture}%
+}
+
+\newcommand{\accentcard}[3][Teal]{%
+  \noindent\begin{tikzpicture}
+    \node[draw=#1!45!white, fill=#1!8!white, rounded corners=4pt, inner sep=5pt, text width=\linewidth-13pt, align=left] (box) {%
+      {\footnotesize\bfseries\color{#1}#2}\\[2pt]
+      {\footnotesize\color{TextDark}#3}%
+    };
+  \end{tikzpicture}%
+}
+
+% Thông tin học phần & người trình bày (chỉnh sửa dễ dàng tại đây)
+\newcommand{\PresenterName}{Học viên thực hiện: [Họ và tên]}
+\newcommand{\InstructorName}{Giảng viên hướng dẫn: TS. [Họ và tên]}
+\newcommand{\PresentationDate}{Năm học 2026 -- 2027}
+
+% ==============================================================================
+% 5. NỘI DUNG SLIDE
+% ==============================================================================
+\begin{document}
+
+% ------------------------------------------------------------------------------
+% SLIDE 1: TRANG BÌA (TITLE SLIDE)
+% ------------------------------------------------------------------------------
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture, overlay]
+    \fill[Navy] (current page.north west) rectangle ([yshift=-3.6cm]current page.north east);
+    \fill[Teal] ([yshift=-3.6cm]current page.north west) rectangle ([yshift=-3.74cm]current page.north east);
+    \fill[NavyLight, opacity=0.45] ([xshift=-3.4cm]current page.north east) -- (current page.north east) -- ([yshift=-3.6cm]current page.north east) -- cycle;
+
+    \node[anchor=west, text=white!85!Teal, font=\footnotesize\bfseries]
+      at ([xshift=0.9cm, yshift=-0.65cm]current page.north west)
+      {TRƯỜNG ĐẠI HỌC KHOA HỌC TỰ NHIÊN \;$\cdot$\; KHOA TOÁN - CƠ - TIN HỌC};
+    \node[anchor=west, text=Amber!90!white, font=\scriptsize\bfseries]
+      at ([xshift=0.9cm, yshift=-1.10cm]current page.north west)
+      {CHƯƠNG TRÌNH THẠC SĨ \;$\cdot$\; HỌC PHẦN: KHAI PHÁ DỮ LIỆU VÀ HỌC MÁY};
+
+    \node[anchor=west, text=white, font=\LARGE\bfseries, text width=13.8cm, align=left]
+      at ([xshift=0.9cm, yshift=-2.35cm]current page.north west)
+      {Can a Deep Learning Model be a \textit{Sure Bet} for Tabular Prediction?};
+
+    \node[anchor=west, text=Navy, font=\large\bfseries, text width=14cm, align=left]
+      at ([xshift=0.9cm, yshift=-4.45cm]current page.north west)
+      {Trình bày \& Phân tích chuyên sâu kiến trúc \textcolor{Teal}{ExcelFormer}};
+
+    \node[anchor=west, fill=SlateBg, draw=SlateBorder, rounded corners=4pt, inner sep=8pt, text width=13.8cm, align=left, font=\footnotesize]
+      at ([xshift=0.9cm, yshift=-5.85cm]current page.north west)
+      {\textbf{Tác giả bài báo:} Jintai Chen$^*$, Jiahuan Yan$^*$, Qiyuan Chen, Danny Z. Chen, Jian Wu, Jimeng Sun\\
+       \textbf{Hội nghị:} \textit{Proceedings of the 30th ACM SIGKDD Conference on Knowledge Discovery and Data Mining (KDD '24)}, Barcelona, Spain\\
+       \textbf{Mã nguồn chính thức:} \texttt{github.com/whatashot/excelformer}};
+
+    \node[anchor=west, text=TextDark, font=\small]
+      at ([xshift=0.9cm, yshift=-7.55cm]current page.north west)
+      {\textbf{\PresenterName} \qquad\textcolor{SlateBorder}{|}\qquad \InstructorName};
+    \node[anchor=west, text=TextMuted, font=\footnotesize]
+      at ([xshift=0.9cm, yshift=-8.15cm]current page.north west)
+      {\PresentationDate};
+  \end{tikzpicture}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 2: NỘI DUNG TRÌNH BÀY (AGENDA)
+% ------------------------------------------------------------------------------
+\begin{frame}{Nội dung trình bày}
+  \vspace{0.1cm}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.485\textwidth}
+      \softcard[Navy]{01. Bối cảnh \& Động lực nghiên cứu}{%
+        Đặc thù dữ liệu bảng, cuộc đua GBDT vs. Deep Learning và bài toán xây dựng mô hình \textit{Sure Bet}.}
+      \vspace{0.2cm}
+      \softcard[Amber]{02. Ba hạn chế cốt lõi của DNN (P1, P2, P3)}{%
+        Giải mã nền tảng toán học: Tính bất biến quay (Ng, 2004), nhu cầu dữ liệu lớn và lời giải quá trơn (Grinsztajn et al., 2022).}
+      \vspace{0.2cm}
+      \softcard[Teal]{03. Kiến trúc mô hình ExcelFormer}{%
+        Tiền xử lý \& Mutual Information, Semi-Permeable Attention (SPA), khởi tạo IAI, Tanh-GLU và Prediction Head.}
+    \end{column}
+    \begin{column}{0.485\textwidth}
+      \softcard[Teal]{04. Tăng cường dữ liệu cho dữ liệu bảng}{%
+        Vì sao Vanilla Mixup thất bại? Cơ chế của \hidmix{} (hiệu ứng Bagging) và \featmix{} (trọng số MI).}
+      \vspace{0.2cm}
+      \softcard[Navy]{05. Thiết lập \& Kết quả thực nghiệm}{%
+        Đánh giá trên 117 tập dữ liệu (96 nhỏ + 21 lớn), phân tầng 7 nhóm dữ liệu và nghiên cứu cắt bỏ (Ablation Study).}
+      \vspace{0.2cm}
+      \softcard[NavyLight]{06. Đối chiếu mã nguồn, Phản biện \& Kết luận}{%
+        Chi tiết kỹ thuật từ mã nguồn chính thức, phân tích hạn chế của bài báo và định hướng thực nghiệm/cải tiến.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ==============================================================================
+% PHẦN 1: BỐI CẢNH & ĐỘNG LỰC NGHIÊN CỨU
+% ==============================================================================
+\section{Bối cảnh \& Động lực nghiên cứu}
+
+% ------------------------------------------------------------------------------
+% SLIDE 3: ĐẶC THÙ DỮ LIỆU BẢNG & HAI NỖI ĐAU
+% ------------------------------------------------------------------------------
+\begin{frame}{Bối cảnh: Tại sao dữ liệu bảng vẫn là thách thức lớn với Deep Learning?}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.51\textwidth}
+      \textbf{\color{Navy}Khác biệt căn bản của dữ liệu bảng (Tabular Data):}
+      \vspace{0.08cm}
+      \begin{itemize}\setlength\itemsep{4pt}
+        \item \textbf{CV \& NLP:} Dữ liệu có cấu trúc \textit{không gian} hoặc \textit{tuần tự} đồng nhất $\Rightarrow$ CNN/Transformer dễ khai thác thiên kiến quy nạp (\textit{inductive bias}) chung.
+        \item \textbf{Tabular Data:} Mỗi cột có ngữ nghĩa, đơn vị và phân phối riêng biệt (\textbf{dị biệt — heterogeneous}).
+        \item \textbf{Người dùng thông thường tự tạo bảng:} Cột và nhãn được chọn chủ quan, thêm/bớt tùy tiện $\Rightarrow$ chứa nhiều \textbf{cột nhiễu (uninformative features)} và giá trị thiếu.
+      \end{itemize}
+      \vspace{0.14cm}
+      \accentcard[Teal]{Câu hỏi nghiên cứu trung tâm}{%
+        Liệu có thể thiết kế một mô hình Deep Learning là \textbf{``Sure Bet''} (lựa chọn chắc thắng) cho \textit{mọi} bài toán dữ liệu bảng, đồng thời \textbf{thân thiện} (không cần tuning nặng)?}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \textbf{\color{Amber}Hai trở ngại lớn với người dùng hiện nay:}
+      \vspace{0.08cm}
+      \softcard[Amber]{(i) Tiến thoái lưỡng nan khi chọn mô hình}{%
+        Không có mô hình nào thắng toàn diện:
+        \begin{itemize}\setlength\itemsep{2pt}
+          \item \textbf{GBDTs} (XGBoost, CatBoost): rất mạnh trên bảng nhỏ/vừa ($<10\text{K}$ mẫu).
+          \item \textbf{DNNs} (FT-Transformer, SAINT): vượt trội trên bảng lớn, nhưng yếu trên bảng nhỏ.
+          \item Mỗi mô hình có ``sở trường'' riêng theo số cột, số mẫu hoặc loại bài toán.
+        \end{itemize}}
+      \vspace{0.16cm}
+      \softcard[Crimson]{(ii) Gánh nặng tinh chỉnh siêu tham số}{%
+        Cả GBDT lẫn DNN hiện tại đều cần tìm kiếm siêu tham số rất tốn kém (\textbf{50--500 vòng Optuna}). Nếu dùng cấu hình mặc định, hiệu năng suy giảm mạnh.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 4: BẰNG CHỨNG THỰC NGHIỆM (FIG. 1)
+% ------------------------------------------------------------------------------
+\begin{frame}{Quan sát thực nghiệm: Sức mạnh của GBDT vs. DNN theo kích thước dữ liệu}
+  \begin{center}
+    \includegraphics[width=0.95\textwidth]{figures/fig1_scaling.png}
+  \end{center}
+  \vspace{-0.18cm}
+  {\scriptsize\color{TextMuted}\textit{Hình 1 (từ bài báo gốc):} Biến thiên hiệu năng theo tỷ lệ mẫu huấn luyện (1\% $\to$ 100\%) trên 3 bộ dữ liệu bảng lớn: \texttt{higgs-small} (63K), \texttt{segmm-gpu} (155K) và \texttt{jannis} (54K). Trục tung càng cao càng tốt.}
+  \vspace{0.14cm}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.485\textwidth}
+      \softcard[Amber]{Khi dữ liệu ít (1\% -- 10\% mẫu train)}{%
+        \textbf{XGBoost \& CatBoost} vượt trội rõ rệt; các mô hình DNN (MLP, SAINT, FT-Transformer) sụt giảm hiệu năng rất mạnh.}
+    \end{column}
+    \begin{column}{0.485\textwidth}
+      \softcard[Teal]{Khi dữ liệu dồi dào (50\% -- 100\% mẫu train)}{%
+        \textbf{FT-Transformer \& SAINT} vươn lên đánh bại GBDTs. $\Rightarrow$ \textbf{Chìa khóa của mô hình \textit{Sure Bet}:} khắc phục điểm yếu của DNN trên dữ liệu nhỏ!}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ==============================================================================
+% PHẦN 2: NỀN TẢNG LÝ THUYẾT — 3 HẠN CHẾ CỐT LÕI CỦA DNN
+% ==============================================================================
+\section{Ba hạn chế cốt lõi của DNN trên dữ liệu bảng}
+
+% ------------------------------------------------------------------------------
+% SLIDE 5: TỔNG QUAN P1, P2, P3 VÀ BẢN ĐỒ GIẢI PHÁP
+% ------------------------------------------------------------------------------
+\begin{frame}{Tổng quan 3 hạn chế cốt lõi của Deep Learning \& Bản đồ giải pháp ExcelFormer}
+  \framesubtitle{Kế thừa phân tích thực nghiệm của Grinsztajn et al. (NeurIPS '22) và lý thuyết mẫu của Andrew Ng (ICML '04)}
+  \vspace{0.05cm}
+  \begin{center}
+    \resizebox{0.97\textwidth}{!}{%
+    \begin{tikzpicture}[
+      prob/.style={draw=Amber!70!black, fill=AmberSoft, rounded corners=5pt, minimum width=6.1cm, minimum height=1.22cm, align=left, text width=5.7cm, inner sep=5.5pt, font=\footnotesize},
+      sol/.style={draw=Teal!80!black, fill=TealSoft, rounded corners=5pt, minimum width=6.3cm, minimum height=1.22cm, align=left, text width=5.9cm, inner sep=5.5pt, font=\footnotesize},
+      arr/.style={-{Stealth[length=6pt]}, ultra thick, Navy}
+    ]
+      \node[prob] (p1) at (0, 2.35) {%
+        \badge[Amber]{P1} \textbf{\color{Navy}Thiếu tính biến thiên quay}\\
+        DNN bất biến quay $\Rightarrow$ cực nhạy với các cột nhiễu (\textit{uninformative features}).};
+
+      \node[prob, draw=Crimson, fill=CrimsonSoft, line width=1pt] (p2) at (0, 0.80) {%
+        \badge[Crimson]{P2} \textbf{\color{Crimson}Nhu cầu dữ liệu lớn (Rào cản chính)}\\
+        Không gian giả thuyết quá lớn $\Rightarrow$ hiệu năng yếu trên bảng nhỏ ($<10\text{K}$ mẫu).};
+
+      \node[prob] (p3) at (0, -0.75) {%
+        \badge[Amber]{P3} \textbf{\color{Navy}Lời giải quá trơn (Over-smooth)}\\
+        Khó khớp các hàm mục tiêu bất quy tắc, gấp khúc như cây quyết định.};
+
+      \node[sol] (s1) at (7.6, 2.35) {%
+        \badge[Teal]{SPA + IAI} \textbf{\color{Navy}Semi-Permeable Attention \& Khởi tạo suy giảm}\\
+        Luồng chú ý 1 chiều theo Mutual Information + khởi tạo phương sai nhỏ ($\gamma=10^{-4}$).};
+
+      \node[sol] (s2) at (7.6, 0.80) {%
+        \badge[Teal]{HID-MIX \& FEAT-MIX} \textbf{\color{Navy}Tăng cường dữ liệu bảng}\\
+        Hoán đổi chiều embedding (Bagging) hoặc hoán đổi đặc trưng có trọng số MI.};
+
+      \node[sol] (s3) at (7.6, -0.75) {%
+        \badge[Teal]{Tanh-GLU} \textbf{\color{Navy}Attentive Feedforward \& Tokenizer}\\
+        Thay MLP FFN bằng Gated Linear Unit dùng hàm kích hoạt $\tanh$.};
+
+      \draw[arr] (p1.east) -- (s1.west);
+      \draw[arr] (p2.east) -- (s2.west);
+      \draw[arr] (p3.east) -- (s3.west);
+
+      \node[draw=Navy!40, fill=SlateBg, rounded corners=4pt, text width=13.5cm, align=center, font=\footnotesize, inner sep=5.5pt] at (3.85, -2.05) {%
+        \textbf{\color{Navy}Nhận định cốt lõi:} \textcolor{Crimson}{\textbf{(P2)}} là nút thắt trung tâm — nếu có \textit{đủ nhiều} dữ liệu, DNN có thể tự học cách bỏ qua cột nhiễu (vượt P1) và xấp xỉ hàm gấp khúc theo Định lý Xấp xỉ Phổ quát (vượt P3).};
+    \end{tikzpicture}%
+    }
+  \end{center}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 6: GIẢI MÃ P1 — TÍNH BẤT BIẾN QUAY (KHẮC PHỤC CURSE OF KNOWLEDGE)
+% ------------------------------------------------------------------------------
+\begin{frame}{Giải mã (P1): Tính bất biến quay (Rotational Invariance) là gì?}
+  \framesubtitle{Khái niệm nền tảng được trích dẫn cô đọng từ Andrew Ng (ICML '04) \& Grinsztajn et al. (NeurIPS '22)}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.54\textwidth}
+      \softcard[Navy]{Định nghĩa trực quan \& toán học}{%
+        Thuật toán $\mathcal{A}$ là \textbf{bất biến quay} nếu khi xoay không gian đặc trưng bằng ma trận trực giao $R$ ($R^T R = I$, tức $x \mapsto R x$), hiệu năng/phân phối lời giải của $\mathcal{A}$ \textbf{không thay đổi}.\\[3pt]
+        \textbf{Vì sao MLP \& Vanilla Attention bất biến quay?}\\
+        Với lớp tuyến tính $W x$: khi $x' = Rx$, luôn tồn tại $W' = W R^T$ cho cùng đầu ra ($W'x' = Wx$) và cùng chuẩn phạt $L_2$ ($\|W'\|_F = \|W\|_F$). Mạng không phân biệt trục tọa độ gốc nào ưu tiên hơn!}
+      \vspace{0.18cm}
+      \accentcard[Amber]{Định lý độ phức tạp mẫu — Andrew Ng (ICML 2004)}{%
+        Giả sử bảng có $f_{\text{noise}}$ đặc trưng vô ích (nhiễu):
+        \begin{itemize}\setlength\itemsep{2pt}
+          \item Thuật toán \textbf{bất biến quay} (DNN chuẩn, $L_2$): số mẫu tối thiểu tăng \textbf{ít nhất tuyến tính} $\Omega(f_{\text{noise}})$.
+          \item Thuật toán \textbf{biến thiên quay} (Decision Tree, $L_1$): số mẫu tối thiểu chỉ tăng theo \textbf{logarithm} $O(\log f_{\text{noise}})$!
+        \end{itemize}}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \begin{center}
+        \resizebox{0.91\linewidth}{!}{%
+        \begin{tikzpicture}
+          % Hộp 1: Decision Tree
+          \draw[SlateBorder, fill=SlateBg, rounded corners=5pt] (-0.25, 3.05) rectangle (6.25, 6.25);
+          \node[font=\footnotesize\bfseries, text=Teal, anchor=west] at (0.0, 5.95) {Cây quyết định (Biến thiên quay)};
+          \draw[-{Stealth}, thick, Navy] (0.35, 3.55) -- (5.9, 3.55);
+          \node[font=\tiny\bfseries, text=Navy, anchor=east] at (5.95, 3.33) {$x_1$ (Có ích)};
+          \draw[-{Stealth}, thick, TextMuted] (0.35, 3.55) -- (0.35, 5.55) node[right, font=\tiny] {$x_2$ (Nhiễu)};
+          \foreach \x/\y in {0.85/3.9, 1.15/4.7, 1.45/5.2, 1.75/4.2, 2.05/5.0, 2.25/3.8, 1.35/4.4}
+            \fill[Teal] (\x, \y) circle (2.6pt);
+          \foreach \x/\y in {3.35/4.0, 3.85/5.1, 4.15/4.5, 4.65/3.9, 4.95/5.2, 3.65/4.8, 4.45/4.9}
+            \fill[Amber] (\x, \y) circle (2.6pt);
+          \draw[Crimson, ultra thick, dashed] (2.8, 3.55) -- (2.8, 5.5) node[right, font=\tiny\bfseries, text=Crimson] {$x_1 > \theta$};
+          \node[font=\tiny, text=TextDark, anchor=west] at (0.35, 3.22) {Bỏ qua trục nhiễu $x_2$ tức thì!};
+
+          % Hộp 2: DNN
+          \draw[SlateBorder, fill=SlateBg, rounded corners=5pt] (-0.25, -0.45) rectangle (6.25, 2.75);
+          \node[font=\footnotesize\bfseries, text=Amber, anchor=west] at (0.0, 2.45) {DNN chuẩn (Bất biến quay — trộn mọi hướng)};
+          \draw[-{Stealth}, thick, Navy] (0.35, 0.15) -- (5.9, 0.15);
+          \node[font=\tiny\bfseries, text=Navy, anchor=east] at (5.95, -0.07) {$x_1$ (Có ích)};
+          \draw[-{Stealth}, thick, TextMuted] (0.35, 0.15) -- (0.35, 2.1) node[right, font=\tiny] {$x_2$ (Nhiễu)};
+          \foreach \x/\y in {0.85/0.5, 1.15/1.3, 1.45/1.8, 1.75/0.8, 2.05/1.6, 2.25/0.4, 1.35/1.0}
+            \fill[Teal] (\x, \y) circle (2.6pt);
+          \foreach \x/\y in {3.35/0.6, 3.85/1.7, 4.15/1.1, 4.65/0.5, 4.95/1.8, 3.65/1.4, 4.45/1.5}
+            \fill[Amber] (\x, \y) circle (2.6pt);
+          \draw[Amber, thick, dotted] (1.65, 0.15) -- (3.85, 2.05);
+          \draw[Amber, thick, dotted] (2.15, 0.15) -- (3.25, 2.05);
+          \draw[Crimson, thick] (2.3, 0.15) -- (3.4, 2.05) node[right, font=\tiny, text=Crimson] {$w_1 x_1 + w_2 x_2 = b$};
+          \node[font=\tiny, text=TextDark, anchor=west] at (0.35, -0.22) {Cần nhiều mẫu mới học được $w_2 \to 0$!};
+        \end{tikzpicture}%
+        }
+      \end{center}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 7: GIẢI MÃ P3 — LỜI GIẢI QUÁ TRƠN & HÀM BẤT QUY TẮC (FIG. 3)
+% ------------------------------------------------------------------------------
+\begin{frame}{Giải mã (P3): Hàm mục tiêu bất quy tắc \& Lời giải quá trơn (Over-smooth)}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.51\textwidth}
+      \begin{center}
+        \includegraphics[width=\linewidth]{figures/fig3_higgs.png}
+      \end{center}
+      \vspace{-0.18cm}
+      {\scriptsize\color{TextMuted}\textit{Hình 3 (từ bài báo gốc):} Biên quyết định kNN ($k=8$) trên 2 đặc trưng chính của tập \texttt{Higgs}. Các vùng phân lớp đỏ/xanh đan xen cực kỳ gấp khúc và bất quy tắc.}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \softcard[Navy]{Đặc tính hàm mục tiêu trên dữ liệu bảng}{%
+        Khác với ảnh tự nhiên biến đổi mượt theo từng pixel, quan hệ $x \mapsto y$ trong bảng thường chứa \textbf{ngưỡng cứng và bước nhảy đột ngột} (ví dụ: hạn mức tín dụng, độ tuổi đủ điều kiện điều trị, tương tác điều kiện).}
+      \vspace{0.15cm}
+      \softcard[Teal]{Lợi thế tự nhiên của Cây quyết định}{%
+        Phân chia không gian bằng nhiều ngưỡng cắt trục $x_j \le t$ $\Rightarrow$ dễ tạo các \textbf{biên quyết định sắc nét} khớp với vùng gấp khúc.}
+      \vspace{0.15cm}
+      \softcard[Amber]{Điểm yếu của DNN truyền thống}{%
+        FFN chuẩn (2 lớp MLP với ReLU) và kỹ thuật điều chuẩn như Vanilla Mixup kéo mô hình về \textbf{hàm quá trơn}, làm mờ ranh giới lớp phức tạp.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ==============================================================================
+% PHẦN 3: KIẾN TRÚC EXCELFORMER
+% ==============================================================================
+\section{Kiến trúc mô hình ExcelFormer}
+
+% ------------------------------------------------------------------------------
+% SLIDE 8: TỔNG QUAN KIẾN TRÚC EXCELFORMER (VECTOR TIKZ)
+% ------------------------------------------------------------------------------
+\begin{frame}{Tổng quan kiến trúc ExcelFormer}
+  \framesubtitle{Giữ nguyên quy mô tính toán như FT-Transformer, nhưng thiết kế lại toàn bộ thiên kiến quy nạp cho dữ liệu bảng}
+  \vspace{0.05cm}
+  \begin{center}
+    \resizebox{0.99\textwidth}{!}{%
+    \begin{tikzpicture}[
+      box/.style={draw=Navy, fill=SlateBg, rounded corners=4pt, minimum height=1.35cm, align=center, font=\footnotesize\bfseries, inner sep=5pt},
+      mod/.style={draw=Teal, fill=TealSoft, rounded corners=4pt, minimum height=1.15cm, align=center, font=\footnotesize\bfseries, inner sep=5pt},
+      norm/.style={draw=NavyLight, fill=white, rounded corners=3pt, minimum height=1.0cm, align=center, font=\scriptsize, inner sep=3pt},
+      plus/.style={draw=Navy, fill=white, circle, inner sep=1.5pt, font=\scriptsize\bfseries},
+      arr/.style={-{Stealth[length=5pt]}, thick, Navy}
+    ]
+      \node[box, minimum width=1.95cm] (in) at (0, 0) {Bảng thô\\[-1pt]{\scriptsize\color{TextMuted}Num + Cat}};
+      \node[box, draw=Amber, fill=AmberSoft, minimum width=2.35cm] (pre) at (2.8, 0) {Pre-proc\\[-1pt]\& Sort MI\\[-1pt]{\scriptsize\color{Amber}$I(\mathbf{f}_1)\ge\dots\ge I(\mathbf{f}_f)$}};
+      \node[mod, minimum width=2.1cm] (emb) at (6.25, 0) {GLU\\[-1pt]Tokenizer\\[-1pt]{\scriptsize\color{Teal}$z^{(0)}\in\mathbb{R}^{f\times d}$}};
+
+      \node[norm] (ln1) at (8.6, 0) {Layer\\Norm};
+      \node[mod, minimum width=2.0cm, fill=Teal!18!white] (spa) at (10.65, 0) {SPA\\[-1pt]{\scriptsize\color{Navy}(Mask $M$, IAI)}};
+      \node[plus] (add1) at (12.2, 0) {$+$};
+
+      \node[norm] (ln2) at (13.4, 0) {Layer\\Norm};
+      \node[mod, minimum width=1.85cm, fill=Teal!18!white] (glu) at (15.3, 0) {Tanh-GLU\\[-1pt]{\scriptsize\color{Navy}(FFN)}};
+      \node[plus] (add2) at (16.8, 0) {$+$};
+
+      \node[box, minimum width=1.95cm] (head) at (18.65, 0) {Prediction\\[-1pt]Head\\[-1pt]{\scriptsize\color{TextMuted}$\to p$}};
+
+      \begin{scope}[on background layer]
+        \node[draw=NavyLight, dashed, thick, rounded corners=6pt, fill=SlateBg!50, fit=(ln1)(spa)(add1)(ln2)(glu)(add2), inner sep=8pt, yshift=5pt] (block) {};
+      \end{scope}
+      \node[anchor=north east, font=\footnotesize\bfseries, text=Navy] at ([xshift=-4pt, yshift=-2pt]block.north east) {$\times L$ khối ($L=3$)};
+
+      \draw[arr] (in) -- (pre);
+      \draw[arr] (pre) -- node[above, font=\scriptsize] {$x\in\mathbb{R}^f$} (emb);
+      \draw[arr] (emb) -- (ln1);
+      \draw[arr] (ln1) -- (spa);
+      \draw[arr] (spa) -- (add1);
+      \draw[arr] (add1) -- (ln2);
+      \draw[arr] (ln2) -- (glu);
+      \draw[arr] (glu) -- (add2);
+      \draw[arr] (add2) -- (head);
+
+      \draw[arr, Teal] (7.7, 0) -- (7.7, 1.05) -| (add1.north);
+      \draw[arr, Teal] (12.6, 0) -- (12.6, 1.05) -| (add2.north);
+
+      \node[draw=Amber, dashed, fill=AmberSoft, rounded corners=3pt, font=\scriptsize\bfseries, text=Amber, inner sep=4pt] (fm) at (2.8, -1.6) {\featmix{} (khi train)};
+      \node[draw=Amber, dashed, fill=AmberSoft, rounded corners=3pt, font=\scriptsize\bfseries, text=Amber, inner sep=4pt] (hm) at (7.5, -1.6) {\hidmix{} (khi train)};
+      \draw[-{Stealth[length=4pt]}, Amber, dashed, thick] (fm.north) -- (pre.south);
+      \draw[-{Stealth[length=4pt]}, Amber, dashed, thick] (hm.north) -- (7.5, -0.08);
+    \end{tikzpicture}%
+    }
+  \end{center}
+  \vspace{0.1cm}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.32\textwidth}
+      \accentcard[Navy]{1. Không dùng token \texttt{[CLS]}}{%
+        Mỗi cột $f_i$ biến đổi thành 1 token $z_i \in \mathbb{R}^d$ bằng \textbf{Tanh-GLU} thay vì ánh xạ tuyến tính.}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \accentcard[Teal]{2. SPA + IAI \& Tanh-GLU}{%
+        Thay thế trực tiếp Vanilla Attention và MLP FFN; \textbf{không phát sinh thêm chi phí tính toán}.}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \accentcard[Amber]{3. Cấu hình mặc định gọn nhẹ}{%
+        $L=3$ tầng, $d=256$, $H=32$ heads, dropout $= 0.3$ (attention), kích thước tương đương FT-Transformer.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 9: TIỀN XỬ LÝ & MUTUAL INFORMATION (GIẢI NGỐ MI)
+% ------------------------------------------------------------------------------
+\begin{frame}{Tiền xử lý đặc trưng \& Sắp xếp theo Mutual Information (MI)}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Navy}Bước 1: Đồng nhất mọi cột về dạng số thực}
+      \vspace{0.05cm}
+      \begin{itemize}\setlength\itemsep{3.5pt}
+        \item \textbf{Biến số (Numerical):} Chuẩn hóa bằng \textbf{Quantile Transformation} (ánh xạ phân vị về phân phối chuẩn Gauss $\mathcal{N}(0,1)$, giảm ảnh hưởng ngoại lai).
+        \item \textbf{Biến phân loại (Categorical):} Chuyển thành số thực bằng \textbf{CatBoost Encoder} (mã hóa dựa trên thống kê nhãn fit trên tập train).
+        \item \textbf{Kết quả:} Toàn bộ $f$ đặc trưng được biểu diễn đồng nhất thành vector $x \in \mathbb{R}^f$.
+      \end{itemize}
+      \vspace{0.12cm}
+      \softcard[Teal]{GLU Tokenizer (Embedding từng cột độc lập)}{%
+        Khác FT-Transformer ($z_i = f_i W_i + b_i$), ExcelFormer dùng Tanh-GLU ngay từ lớp đầu:
+        \[
+          z_i = \tanh(f_i W_{i,1} + b_{i,1}) \odot (f_i W_{i,2} + b_{i,2}) \in \mathbb{R}^d
+        \]}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \textbf{\color{Navy}Bước 2: Đo độ quan trọng bằng Mutual Information}
+      \vspace{0.05cm}
+      \softcard[Navy]{Mutual Information $I(\mathbf{f}_i; y)$ đo điều gì?}{%
+        Đo lượng thông tin chung (mức độ phụ thuộc thống kê) giữa cột đặc trưng $X_i$ và nhãn $Y$:
+        \[
+          I(X_i; Y) = \iint p(x_i, y) \log \frac{p(x_i, y)}{p(x_i)p(y)} \, dx_i \, dy \ge 0
+        \]
+        $I = 0 \iff X_i$ và $Y$ độc lập thống kê (cột nhiễu hoàn toàn).}
+      \vspace{0.12cm}
+      \accentcard[Amber]{Tại sao dùng MI thay vì tương quan Pearson?}{%
+        \begin{itemize}\setlength\itemsep{1.5pt}
+          \item \textbf{Pearson} chỉ bắt được quan hệ \textit{tuyến tính} (ví dụ $y = x^2$ với $x \sim \mathcal{N}(0,1)$ có Pearson $= 0$, nhưng MI rất lớn!).
+          \item \textbf{MI} bắt được \textbf{mọi phụ thuộc phi tuyến}, tính nhanh trên tập train bằng ước lượng phi tham số $k$-NN (\texttt{sklearn}).
+        \end{itemize}}
+      \vspace{0.08cm}
+      {\footnotesize\color{Navy}\textbf{$\Rightarrow$ Sắp xếp cột giảm dần theo MI:} $I(\mathbf{f}_1) \ge I(\mathbf{f}_2) \ge \dots \ge I(\mathbf{f}_f)$.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 10: GIẢI QUYẾT (P1) — SEMI-PERMEABLE ATTENTION (SPA)
+% ------------------------------------------------------------------------------
+\begin{frame}{Giải quyết (P1): Cơ chế Semi-Permeable Attention (SPA)}
+  \framesubtitle{Chú ý ``màng bán thấm'' — Cho phép cột quan trọng truyền thông tin sang cột yếu, chặn chiều ngược lại}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.54\textwidth}
+      {\footnotesize\textbf{\color{Navy}Công thức toán học (Eq. 1 \& 2):}}
+      \vspace{-0.08cm}
+      {\footnotesize\[
+        z' = \operatorname{softmax}\!\left(\frac{(z W_q)(z W_k)^T + M}{\sqrt{d_h}}\right)(z W_v)
+      \]}
+      \vspace{-0.15cm}
+      {\footnotesize với ma trận mặt nạ cố định (không học) $M \in \mathbb{R}^{f \times f}$:}
+      \vspace{-0.08cm}
+      {\footnotesize\[
+        M[i, j] = \begin{cases}
+          -\infty & \text{nếu } I(\mathbf{f}_i) > I(\mathbf{f}_j)\; (\text{chặn } j{\to}i) \\
+          0 & \text{nếu } I(\mathbf{f}_i) \le I(\mathbf{f}_j)\; (\text{cho phép } j{\to}i)
+        \end{cases}
+      \]}
+      \vspace{-0.06cm}
+      {\footnotesize
+      \begin{itemize}\setlength\itemsep{2.5pt}
+        \item \textbf{Cách ly cột nhiễu:} Cột kém quan trọng ($I$ thấp) \textbf{không thể làm ô nhiễm} embedding của cột quan trọng ($I$ cao).
+        \item \textbf{Bảo toàn tương tác cặp:} Giữa cột mạnh $\mathbf{f}_1$ và cột yếu $\mathbf{f}_4$, tương tác $(\mathbf{f}_1, \mathbf{f}_4)$ vẫn được mã hóa tại token $\mathbf{f}_4$ rồi đi tới Prediction Head!
+        \item \textbf{Phá vỡ một phần tính bất biến quay:} Chặn một nửa các đường truyền bất đối xứng $\Rightarrow$ nằm giữa Vanilla Transformer và mạng xử lý độc lập từng cột.
+      \end{itemize}}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \begin{center}
+        \resizebox{0.84\linewidth}{!}{%
+        \begin{tikzpicture}
+          \node[font=\footnotesize\bfseries, text=Navy] at (2.2, 4.45) {Ma trận mặt nạ $M$ sau khi sort MI giảm dần};
+          \node[font=\scriptsize, text=TextMuted] at (2.2, 4.05) {$I(\mathbf{f}_1) \ge I(\mathbf{f}_2) \ge I(\mathbf{f}_3) \ge I(\mathbf{f}_4)$ $\Rightarrow$ \textbf{Causal Mask!}};
+
+          \node[font=\scriptsize\bfseries, text=Navy] at (2.2, 3.55) {Key / Value ($j$: nguồn truyền thông tin)};
+          \foreach \j/\lbl in {0/$\mathbf{f}_1$, 1/$\mathbf{f}_2$, 2/$\mathbf{f}_3$, 3/$\mathbf{f}_4$} {
+            \node[font=\scriptsize\bfseries, text=Teal] at (\j*0.95+0.78, 3.16) {\lbl};
+          }
+          \node[font=\scriptsize\bfseries, text=Navy, rotate=90] at (-0.35, 1.52) {Query ($i$: nhận)};
+          \foreach \i/\lbl in {0/$\mathbf{f}_1$, 1/$\mathbf{f}_2$, 2/$\mathbf{f}_3$, 3/$\mathbf{f}_4$} {
+            \node[font=\scriptsize\bfseries, text=Teal] at (0.05, 2.50-\i*0.70) {\lbl};
+          }
+
+          \foreach \i in {0,1,2,3} {
+            \foreach \j in {0,1,2,3} {
+              \ifnum\j>\i
+                \fill[AmberSoft] (\j*0.95+0.32, 2.16-\i*0.70) rectangle ++(0.9, 0.66);
+                \draw[Amber!60] (\j*0.95+0.32, 2.16-\i*0.70) rectangle ++(0.9, 0.66);
+                \node[font=\scriptsize\bfseries, text=Amber] at (\j*0.95+0.77, 2.49-\i*0.70) {$-\infty$};
+              \else
+                \fill[TealSoft] (\j*0.95+0.32, 2.16-\i*0.70) rectangle ++(0.9, 0.66);
+                \draw[Teal!70] (\j*0.95+0.32, 2.16-\i*0.70) rectangle ++(0.9, 0.66);
+                \node[font=\scriptsize\bfseries, text=Teal] at (\j*0.95+0.77, 2.49-\i*0.70) {$0$};
+              \fi
+            }
+          }
+
+          \node[font=\scriptsize\bfseries, text=Navy] at (2.2, -0.35) {Luồng thông tin một chiều (Màng bán thấm)};
+          \foreach \k/\x/\col in {1/0.4/Teal, 2/1.6/Teal!80!Navy, 3/2.8/NavyLight, 4/4.0/Amber} {
+            \node[draw=\col, fill=\col!15!white, circle, minimum size=0.60cm, font=\scriptsize\bfseries] (n\k) at (\x, -1.12) {$\mathbf{f}_\k$};
+          }
+          \draw[-{Stealth[length=4pt]}, thick, Teal] (n1) -- (n2);
+          \draw[-{Stealth[length=4pt]}, thick, Teal] (n2) -- (n3);
+          \draw[-{Stealth[length=4pt]}, thick, Teal] (n3) -- (n4);
+          \draw[-{Stealth[length=4pt]}, thick, Teal, bend left=26] (n1) to (n3);
+          \draw[-{Stealth[length=4pt]}, thick, Teal, bend left=32] (n1) to (n4);
+          \draw[-{Stealth[length=4pt]}, thick, Teal, bend right=26] (n2) to (n4);
+          \node[font=\tiny\color{TextMuted}] at (0.4, -1.66) {Mạnh nhất};
+          \node[font=\tiny\color{Amber}] at (4.0, -1.66) {Yếu/Nhiễu};
+        \end{tikzpicture}%
+        }
+      \end{center}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 11: GIẢI QUYẾT (P1) — INTERACTION ATTENUATED INITIALIZATION (IAI)
+% ------------------------------------------------------------------------------
+\begin{frame}{Giải quyết (P1): Khởi tạo suy giảm tương tác (IAI)}
+  \framesubtitle{Interaction Attenuated Initialization — Khởi đầu biến thiên quay, học tương tác thưa theo dữ liệu}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.53\textwidth}
+      \textbf{\color{Navy}Ý tưởng trực giác:}
+      \begin{itemize}\setlength\itemsep{3.5pt}
+        \item Nếu bỏ hết Self-Attention, Transformer xử lý \textbf{độc lập từng cột} $\Rightarrow$ gần như \textbf{biến thiên quay hoàn toàn}.
+        \item Tuy nhiên, tương tác giữa các cột vẫn cần thiết khi dữ liệu thực sự ủng hộ.
+        \item \textbf{Giải pháp IAI:} ``Hạ âm lượng'' của khối SPA xuống rất nhỏ lúc khởi tạo để ExcelFormer \textbf{khởi đầu như mô hình biến thiên quay}, rồi chỉ để các tương tác thiết yếu lớn dần dưới lực đẩy của dữ liệu!
+      \end{itemize}
+      \vspace{0.1cm}
+      \softcard[Teal]{Công thức khởi tạo IAI (Eq. 3)}{%
+        Thu nhỏ phương sai của khởi tạo He (Kaiming) hoặc Xavier bằng $\gamma = 10^{-4}$ (giữ kỳ vọng $\mathbb{E}[w] = 0$):
+        \[
+          \operatorname{Var}(w) = \gamma \cdot \operatorname{Var}_{\text{prev}}(w), \quad \gamma = 10^{-4} \iff \sigma \leftarrow 0.01 \cdot \sigma_{\text{prev}}
+        \]}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \softcard[Navy]{Liên hệ lý thuyết: Dynamical Isometry}{%
+        Với khối residual $y = \mathcal{F}(x) + x$:
+        \begin{itemize}\setlength\itemsep{2pt}
+          \item Lúc mới khởi tạo, $\mathcal{F}(x) \approx 0 \Rightarrow y \approx x$.
+          \item Ma trận Jacobian $\frac{\partial y}{\partial x} \approx I$ có mọi giá trị kỳ dị gần $1$ (\textit{Dynamical Isometry}, Saxe et al., 2014) $\Rightarrow$ gradient lan truyền ổn định ngay từ đầu.
+        \end{itemize}}
+      \vspace{0.14cm}
+      \accentcard[Amber]{So sánh IAI với ReZero / LayerScale \& Đặt $w=0$}{%
+        \begin{itemize}\setlength\itemsep{2pt}
+          \item \textbf{Vì sao không đặt $w = 0$?} Nếu $W_q = W_k = W_v = 0$, gradient của $QK^T$ triệt tiêu (điểm yên ngựa đối xứng), SPA không học được!
+          \item \textbf{Hơn ReZero/LayerScale} ($y = \eta \mathcal{F}(x) + x$): ReZero bật/tắt cả khối bằng 1 số $\eta$; IAI thu nhỏ \textit{từng trọng số} $\Rightarrow$ học chọn lọc từng đường tương tác (\textbf{sparse attention}).
+        \end{itemize}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 12: GIẢI QUYẾT (P3) — TANH-GLU & PREDICTION HEAD
+% ------------------------------------------------------------------------------
+\begin{frame}{Giải quyết (P3): Attentive FFN với Tanh-GLU \& Prediction Head}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.51\textwidth}
+      \textbf{\color{Navy}1. Thay thế Vanilla FFN bằng Tanh-GLU (Eq. 4)}
+      \vspace{0.05cm}
+      \softcard[Teal]{So sánh công thức (cùng chi phí tính toán!)}{%
+        \textbf{Vanilla FFN (2 lớp MLP):}
+        \[
+          z' = \operatorname{Linear}_1\!\left(\operatorname{ReLU}(\operatorname{Linear}_2(z))\right)
+        \]
+        \textbf{Tanh-GLU của ExcelFormer:}
+        \[
+          z' = \tanh\!\left(\operatorname{Linear}_1(z)\right) \odot \operatorname{Linear}_2(z)
+        \]}
+      \vspace{0.1cm}
+      \begin{itemize}\setlength\itemsep{3.5pt}
+        \item \textbf{Tăng năng lực khớp biên gấp khúc (P3):} Phép nhân có cổng $\odot$ hoạt động như một \textit{module chú ý theo từng chiều}, tạo tương tác phi tuyến bậc cao sắc nét hơn MLP chuẩn.
+        \item \textbf{Vì sao chọn $\tanh$ thay vì $\operatorname{sigmoid}$ (GLU gốc)?} $\tanh \in (-1, 1)$ đối xứng quanh $0$ (\textit{zero-centered}), tối ưu gradient tốt hơn (LeCun et al., 2002).
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \textbf{\color{Navy}2. Prediction Head tổng hợp toàn bộ $f$ token (Eq. 5)}
+      \vspace{0.05cm}
+      \softcard[Navy]{Nén tách biệt theo chiều đặc trưng \& chiều embedding}{%
+        Từ đầu ra tầng cuối $z^{(L)} \in \mathbb{R}^{f \times d}$:
+        \[
+          p = \phi\!\left(\operatorname{Linear}_d\!\left(\operatorname{PReLU}\!\left(\operatorname{Linear}_f(z^{(L)})\right)\right)\right)
+        \]
+        \begin{enumerate}\setlength\itemsep{1.5pt}
+          \item $\operatorname{Linear}_f$: nén chiều đặc trưng $f \to 1$ ($\mathbb{R}^{f\times d} \to \mathbb{R}^d$), gộp toàn bộ $f$ token (kể cả token yếu chứa tương tác SPA!).
+          \item Kích hoạt \textbf{PReLU} ($\max(0,u) + a\min(0,u)$).
+          \item $\operatorname{Linear}_d$: chiếu $\mathbb{R}^d \to \mathbb{R}^C$ ($C$ lớp hoặc $1$).
+        \end{enumerate}}
+      \vspace{0.12cm}
+      \accentcard[Amber]{Lưu ý đối chiếu từ mã nguồn chính thức}{%
+        Eq. (5) trong paper ghi nhầm $\phi$ là \textit{sigmoid} cho cả hồi quy. Trong code thực tế, bài toán hồi quy chuẩn hóa nhãn về trung bình $0$, độ lệch chuẩn $1$ và dùng \textbf{đầu ra tuyến tính + MSE loss}.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ==============================================================================
+% PHẦN 4: GIẢI QUYẾT (P2) — TĂNG CƯỜNG DỮ LIỆU CHUYÊN BIỆT
+% ==============================================================================
+\section{Giải quyết (P2): Tăng cường dữ liệu cho bảng}
+
+% ------------------------------------------------------------------------------
+% SLIDE 13: TẠI SAO VANILLA MIXUP & CUTMIX CHƯA PHÙ HỢP?
+% ------------------------------------------------------------------------------
+\begin{frame}{Tại sao Vanilla Mixup \& CutMix gặp xung đột trên dữ liệu bảng?}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \softcard[Crimson]{1. Vấn đề của Vanilla Mixup (Zhang et al., 2018)}{%
+        Tạo mẫu mới bằng tổ hợp lồi tuyến tính:
+        \[
+          x_m = \lambda x_1 + (1-\lambda) x_2, \qquad y_m = \lambda y_1 + (1-\lambda) y_2
+        \]
+        \begin{itemize}\setlength\itemsep{2.5pt}
+          \item Ép mô hình hành xử \textbf{tuyến tính giữa các mẫu} $\Rightarrow$ xung đột trực diện với biên bất quy tắc của bảng (Hình 3) và đẩy về \textbf{lời giải quá trơn (P3)}!
+          \item \textbf{Phản ví dụ y khoa (trong bài báo):}
+          \begin{itemize}\setlength\itemsep{1pt}
+            \item Cụ ông 70 tuổi ($x_1$) $\to$ \textit{không} phù hợp điều trị ($y_1=0$).
+            \item Cậu bé 10 tuổi ($x_2$) $\to$ \textit{không} phù hợp điều trị ($y_2=0$).
+            \item Mixup ($\lambda=0.5$) tạo người \textbf{40 tuổi} với nhãn giả $y_m = 0$, nhưng thực tế tuổi 40 lại \textbf{rất phù hợp} ($y^* = 1$)!
+          \end{itemize}
+        \end{itemize}}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \softcard[Amber]{2. Vấn đề của CutMix trên bảng (dùng trong SAINT)}{%
+        CutMix hoán đổi tập con các cột giữa $x_1$ và $x_2$ (không nội suy giá trị cột $\Rightarrow$ tránh được ví dụ 40 tuổi).\\[3pt]
+        \textbf{Tuy nhiên, nhãn lại trộn theo tỷ lệ số cột $\lambda$:}
+        \begin{itemize}\setlength\itemsep{2.5pt}
+          \item Nếu 4 cột lấy từ $x_1$ đều là \textbf{cột nhiễu} ($I \approx 0$), còn 2 cột lấy từ $x_2$ là cột quyết định nhãn, CutMix vẫn gán $2/3$ trọng số nhãn cho $x_1$!
+          \item $\Rightarrow$ \textbf{Nhãn tổng hợp bị sai lệch nặng} bởi sự hiện diện của các đặc trưng vô ích.
+        \end{itemize}}
+      \vspace{0.16cm}
+      \accentcard[Teal]{Hướng giải quyết của ExcelFormer}{%
+        Đề xuất 2 biến thể mới: \hidmix{} (trên chiều embedding) và \featmix{} (trên cột đặc trưng có trọng số Mutual Information).}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 14: HID-MIX (VECTOR TIKZ + BAGGING INTUITION)
+% ------------------------------------------------------------------------------
+\begin{frame}{Giải quyết (P2): \hidmix{} — Hoán đổi trên chiều Embedding}
+  \framesubtitle{Áp dụng sau lớp GLU Tokenizer trên $z^{(0)} \in \mathbb{R}^{f\times d}$ — Cơ chế tương đồng Bagging Predictor}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      {\footnotesize\textbf{\color{Navy}Công thức toán học (Eq. 6):}}
+      \vspace{-0.06cm}
+      {\footnotesize\[
+        \begin{cases}
+          z_m^{(0)} = S_H \odot z_1^{(0)} + (\mathbf{1}_H - S_H) \odot z_2^{(0)} \\
+          y_m = \lambda_H y_1 + (1 - \lambda_H) y_2
+        \end{cases}
+      \]}
+      {\footnotesize
+      \begin{itemize}\setlength\itemsep{2.5pt}
+        \item $\lambda_H \sim \operatorname{Beta}(\alpha_H, \alpha_H)$ (mặc định $\alpha_H = 0.5$: phân phối chữ U, ưu tiên mẫu lai gần $x_1$ hoặc $x_2$).
+        \item Mặt nạ $S_H = [s_h, s_h, \dots, s_h]^T \in \{0,1\}^{f \times d}$: \textbf{lặp cùng 1 vector nhị phân $s_h \in \{0,1\}^d$} cho cả $f$ đặc trưng (chọn $\lfloor \lambda_H d \rfloor$ chiều bằng 1).
+      \end{itemize}}
+      \vspace{0.08cm}
+      \accentcard[Teal]{Trực giác sâu sắc: Hiệu ứng Bagging (Breiman, 1996)}{%
+        Vì mỗi phần tử $z_{i,k}$ chiếu độc lập từ cột $f_i$, mỗi chiều embedding $k$ là một \textbf{``hồ sơ biểu diễn'' (profile)} độc lập của mẫu. Hoán đổi các chiều buộc mạng học đồng đều mọi chiều $\Rightarrow$ tăng dữ liệu, kháng nhiễu, \textbf{không nội suy giá trị gốc}.}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{center}
+        \resizebox{0.94\linewidth}{!}{%
+        \begin{tikzpicture}
+          \node[font=\footnotesize\bfseries, text=Navy] at (3.6, 5.28) {Minh họa \hidmix{} ($\lambda_H = 2/3$, $f=6$ cột, $d=3$ chiều)};
+
+          \node[font=\scriptsize\bfseries, text=Teal] at (1.5, 4.72) {Mẫu $z_1^{(0)}$ ($y_1$)};
+          \foreach \r in {0,1,2} {
+            \foreach \c in {0,1,2,3,4,5} {
+              \fill[Teal!30!white] (\c*0.48+0.1, 3.80-\r*0.44) rectangle ++(0.45, 0.40);
+              \draw[Teal!80] (\c*0.48+0.1, 3.80-\r*0.44) rectangle ++(0.45, 0.40);
+            }
+          }
+          \node[font=\tiny, text=TextMuted, rotate=90] at (-0.15, 3.55) {emb. $d$};
+          \node[font=\tiny, text=TextMuted] at (1.5, 4.35) {features $f$};
+
+          \node[font=\large\bfseries, text=Navy] at (3.55, 3.55) {$+$};
+
+          \node[font=\scriptsize\bfseries, text=Amber] at (5.6, 4.72) {Mẫu $z_2^{(0)}$ ($y_2$)};
+          \foreach \r in {0,1,2} {
+            \foreach \c in {0,1,2,3,4,5} {
+              \fill[Amber!35!white] (\c*0.48+4.2, 3.80-\r*0.44) rectangle ++(0.45, 0.40);
+              \draw[Amber!85] (\c*0.48+4.2, 3.80-\r*0.44) rectangle ++(0.45, 0.40);
+            }
+          }
+
+          \draw[-{Stealth[length=6pt]}, ultra thick, Navy] (3.55, 2.72) -- (3.55, 2.12)
+            node[midway, right, font=\scriptsize, text=TextMuted] {Hoán đổi nguyên hàng (chiều emb.)};
+
+          \node[font=\scriptsize\bfseries, text=Navy] at (3.55, 1.82) {Mẫu tổng hợp $z_m^{(0)}$};
+          \foreach \c in {0,1,2,3,4,5} {
+            \fill[Teal!35!white] (\c*0.48+2.12, 1.15) rectangle ++(0.45, 0.40);
+            \draw[Teal!80] (\c*0.48+2.12, 1.15) rectangle ++(0.45, 0.40);
+
+            \fill[Amber!40!white] (\c*0.48+2.12, 0.71) rectangle ++(0.45, 0.40);
+            \draw[Amber!85] (\c*0.48+2.12, 0.71) rectangle ++(0.45, 0.40);
+
+            \fill[Teal!35!white] (\c*0.48+2.12, 0.27) rectangle ++(0.45, 0.40);
+            \draw[Teal!80] (\c*0.48+2.12, 0.27) rectangle ++(0.45, 0.40);
+          }
+          \node[font=\tiny\bfseries, text=Teal, anchor=west] at (5.12, 1.35) {$s_h^{(1)} = 1$ (từ $z_1$)};
+          \node[font=\tiny\bfseries, text=Amber, anchor=west] at (5.12, 0.91) {$s_h^{(2)} = 0$ (từ $z_2$)};
+          \node[font=\tiny\bfseries, text=Teal, anchor=west] at (5.12, 0.47) {$s_h^{(3)} = 1$ (từ $z_1$)};
+
+          \node[draw=Navy!40, fill=SlateBg, rounded corners=3pt, font=\footnotesize\bfseries, text=Navy, inner sep=4.5pt] at (3.55, -0.35)
+            {$y_m = \frac{2}{3}\,y_1 + \frac{1}{3}\,y_2$};
+        \end{tikzpicture}%
+        }
+      \end{center}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 15: FEAT-MIX (VECTOR TIKZ + VÍ DỤ SỐ MI)
+% ------------------------------------------------------------------------------
+\begin{frame}{Giải quyết (P2): \featmix{} — Hoán đổi Đặc trưng có trọng số MI}
+  \framesubtitle{Khắc phục điểm yếu của CutMix trước cột nhiễu \& củng cố tính biến thiên quay}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      {\footnotesize\textbf{\color{Navy}Công thức toán học (Eq. 7 \& 8):}}
+      \vspace{-0.06cm}
+      {\footnotesize\[
+        \begin{cases}
+          x_m = s_F \odot x_1 + (\mathbf{1}_F - s_F) \odot x_2 \\
+          y_m = \Lambda y_1 + (1 - \Lambda) y_2
+        \end{cases}
+      \]}
+      \vspace{-0.12cm}
+      {\footnotesize với trọng số nhãn $\Lambda$ theo \textbf{Mutual Information}:}
+      \vspace{-0.06cm}
+      {\footnotesize\[
+        \Lambda = \frac{\sum_{s_F^{(i)} = 1} I(\mathbf{f}_i)}{\sum_{i=1}^{f} I(\mathbf{f}_i)}, \qquad \lambda_F \sim \operatorname{Beta}(\alpha_F, \alpha_F)
+      \]}
+      {\footnotesize
+      \begin{itemize}\setlength\itemsep{2.5pt}
+        \item Khi bỏ qua $I(\cdot)$, $\Lambda = \lambda_F \Rightarrow$ suy biến về \textbf{CutMix}.
+        \item \textbf{Tác dụng kép:} Tráo cột ngẫu nhiên giữa 2 mẫu độc lập làm giảm phụ thuộc chéo giả tạo $\Rightarrow$ khuyến khích ít tương tác thừa, \textbf{đồng nhất với IAI}!
+        \item \textbf{Thực tế huấn luyện:} Chọn \textit{duy nhất một} (\hidmix{} hoặc \featmix{}) cho từng bảng tốt hơn dùng cả hai cùng lúc.
+      \end{itemize}}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{center}
+        \resizebox{0.96\linewidth}{!}{%
+        \begin{tikzpicture}
+          \node[font=\footnotesize\bfseries, text=Navy] at (3.6, 5.05) {Ví dụ \featmix{} ($\lambda_F = 4/6 = 2/3$, 6 đặc trưng)};
+
+          \node[font=\scriptsize\bfseries, text=Teal] at (1.55, 4.38) {Mẫu $x_1$ ($y_1$)};
+          \foreach \c in {0,1,2,3,4,5} {
+            \fill[Teal!30!white] (\c*0.48+0.12, 3.68) rectangle ++(0.45, 0.48);
+            \draw[Teal!80] (\c*0.48+0.12, 3.68) rectangle ++(0.45, 0.48);
+          }
+
+          \node[font=\large\bfseries, text=Navy] at (3.58, 3.92) {$+$};
+
+          \node[font=\scriptsize\bfseries, text=Amber] at (5.62, 4.38) {Mẫu $x_2$ ($y_2$)};
+          \foreach \c in {0,1,2,3,4,5} {
+            \fill[Amber!35!white] (\c*0.48+4.2, 3.68) rectangle ++(0.45, 0.48);
+            \draw[Amber!85] (\c*0.48+4.2, 3.68) rectangle ++(0.45, 0.48);
+          }
+
+          \draw[-{Stealth[length=6pt]}, ultra thick, Navy] (3.58, 3.42) -- (3.58, 2.75)
+            node[midway, right, font=\scriptsize, text=TextMuted] {Chọn 4 cột từ $x_1$, 2 cột từ $x_2$};
+
+          \node[font=\scriptsize\bfseries, text=Navy] at (3.58, 2.45) {Mẫu tổng hợp $x_m$};
+          \foreach \c/\col in {0/Teal, 1/Teal, 2/Teal, 3/Teal, 4/Amber, 5/Amber} {
+            \fill[\col!35!white] (\c*0.72+1.44, 1.68) rectangle ++(0.68, 0.52);
+            \draw[\col!85, thick] (\c*0.72+1.44, 1.68) rectangle ++(0.68, 0.52);
+          }
+          \node[font=\scriptsize\bfseries, text=Navy, anchor=east] at (1.35, 1.32) {MI $I(\mathbf{f}_i)$:};
+          \foreach \c/\val/\col in {0/0.2/Teal, 1/0.1/Teal, 2/0.1/Teal, 3/0.1/Teal, 4/0.1/Amber, 5/0.4/Crimson} {
+            \node[draw=SlateBorder, fill=white, minimum width=0.68cm, minimum height=0.44cm, font=\scriptsize\bfseries, text=\col] at (\c*0.72+1.78, 1.32) {\val};
+          }
+          \node[font=\tiny\bfseries, text=Crimson] at (5.38, 0.88) {Cột chủ chốt!};
+
+          \node[draw=Amber!70, fill=AmberSoft, rounded corners=3pt, text width=6.7cm, align=left, font=\scriptsize, inner sep=5pt] at (3.58, 0.08) {%
+            \textbf{\color{Amber}CutMix thường:} bỏ qua MI $\Rightarrow y_m = \frac{4}{6}y_1 + \frac{2}{6}y_2$ \textbf{(lệch!)}\\
+            \textbf{\color{Teal}\featmix{}:} $\Lambda = \frac{0.2+0.1+0.1+0.1}{1.0} = \mathbf{0.5} \Rightarrow y_m = \mathbf{0.5}\,y_1 + \mathbf{0.5}\,y_2$};
+        \end{tikzpicture}%
+        }
+      \end{center}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ==============================================================================
+% PHẦN 5: THIẾT LẬP & KẾT QUẢ THỰC NGHIỆM
+% ==============================================================================
+\section{Thiết lập \& Kết quả thực nghiệm}
+
+% ------------------------------------------------------------------------------
+% SLIDE 16: THIẾT LẬP THỰC NGHIỆM
+% ------------------------------------------------------------------------------
+\begin{frame}{Thiết lập thực nghiệm quy mô lớn (117 tập dữ liệu thực tế)}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \softcard[Navy]{Dữ liệu \& Quy trình đánh giá}{%
+        \begin{itemize}\setlength\itemsep{2.5pt}
+          \item \textbf{96 tập dữ liệu nhỏ} ($<10\text{K}$ mẫu, từ benchmark \textit{Taptap}): 51\% Phân lớp, 49\% Hồi quy.
+          \item \textbf{21 tập dữ liệu lớn} ($10\text{K} \to 581{,}835$ mẫu: Higgs, Covertype, Jannis, SGEMM, California\dots).
+          \item \textbf{Chia tách:} 80\% Train (trích 20\% làm Val) / 20\% Test; lặp \textbf{5 random seeds} độc lập.
+          \item \textbf{Độ đo:} AUC (nhị phân), Accuracy (đa lớp), nRMSE ($-\text{RMSE}$, hồi quy) $\Rightarrow$ quy về \textbf{Average Rank ($\downarrow$)}.
+        \end{itemize}}
+      \vspace{0.12cm}
+      \softcard[Amber]{So sánh công bằng \& nghiêm khắc với Baselines}{%
+        \begin{itemize}\setlength\itemsep{2pt}
+          \item \textbf{GBDTs (XGBoost, CatBoost):} tăng tối đa từ 2000 lên \textbf{4096 cây} và tuning Optuna từ 100 lên \textbf{500 vòng}!
+          \item \textbf{DNNs:} FT-Transformer (FTT), SAINT, MLP, DCN v2, AutoInt, TabPFN (tuning 50 vòng).
+          \item \textbf{Pretrained DNNs:} TransTab, XTab (fine-tune mặc định).
+        \end{itemize}}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \softcard[Teal]{Cấu hình mặc định của ExcelFormer (Default)}{%
+        \begin{itemize}\setlength\itemsep{2.5pt}
+          \item Kiến trúc: $L = 3$ khối, $d = 256$, $H = 32$ heads.
+          \item Regularization: Attention dropout $= 0.3$, FFN/Residual dropout $= 0$, IAI $\gamma = 10^{-4}$ (\texttt{init\_scale=0.01}).
+          \item Tối ưu: AdamW, $\text{lr} = 10^{-4}$, weight decay $= 0$, Early stopping patience $= 32$.
+          \item Augmentation: $\alpha_H = \alpha_F = 0.5$.
+        \end{itemize}}
+      \vspace{0.12cm}
+      \accentcard[Navy]{Hai chế độ tinh chỉnh bằng Optuna (50 vòng)}{%
+        \begin{enumerate}\setlength\itemsep{2.5pt}
+          \item \textbf{Mix Tuned:} Giữ cố định toàn bộ kiến trúc \& optimizer mặc định; \textbf{chỉ tinh chỉnh 2 tham số} (\texttt{mix\_type} và $\beta \in [0.1, 3.0]$).
+          \item \textbf{Fully Tuned:} Tinh chỉnh cả kiến trúc ($L, H, d$, dropout), optimizer ($\text{lr}$, weight decay) và mixup.
+        \end{enumerate}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 17: KẾT QUẢ TRÊN 96 TẬP DỮ LIỆU NHỎ (TABLE 1)
+% ------------------------------------------------------------------------------
+\begin{frame}{Kết quả trên 96 tập dữ liệu nhỏ ($<10\text{K}$ mẫu — Bảng 1)}
+  \framesubtitle{Hạng trung bình $\pm$ độ lệch chuẩn ($\downarrow$ càng nhỏ càng tốt). ``d'': mặc định; ``t'': đã tuning; in đậm: hạng 1, gạch chân: hạng 2}
+  \vspace{0.02cm}
+  \begin{center}
+    \scriptsize
+    \setlength{\tabcolsep}{7pt}
+    \renewcommand{\arraystretch}{1.15}
+    \begin{tabular}{lccccc}
+      \toprule
+      \textbf{Mô hình / Cấu hình ExcelFormer:} & \textbf{No DA (t)} & \textbf{\featmix{} (d)} & \textbf{\hidmix{} (d)} & \textbf{Mix Tuned (t)} & \textbf{Fully Tuned (t)} \\
+      \midrule
+      XGBoost (t) & \underline{4.20 $\pm$ 2.76} & \underline{4.21 $\pm$ 2.70} & \underline{4.29 $\pm$ 2.73} & \underline{4.34 $\pm$ 2.73} & \underline{4.28 $\pm$ 2.77} \\
+      CatBoost (t) & 4.61 $\pm$ 2.73 & 4.57 $\pm$ 2.69 & 4.63 $\pm$ 2.68 & 4.66 $\pm$ 2.61 & 4.64 $\pm$ 2.68 \\
+      \midrule
+      FT-Transformer (t) & 4.32 $\pm$ 2.36 & 4.35 $\pm$ 2.35 & 4.41 $\pm$ 2.25 & 4.44 $\pm$ 2.32 & 4.39 $\pm$ 2.37 \\
+      MLP (t) & 5.23 $\pm$ 2.31 & 5.27 $\pm$ 2.34 & 5.26 $\pm$ 2.32 & 5.30 $\pm$ 2.37 & 5.32 $\pm$ 2.33 \\
+      SAINT (t) & 5.48 $\pm$ 2.59 & 5.48 $\pm$ 2.55 & 5.56 $\pm$ 2.56 & 5.61 $\pm$ 2.55 & 5.56 $\pm$ 2.58 \\
+      AutoInt (t) & 5.70 $\pm$ 2.61 & 5.78 $\pm$ 2.51 & 5.77 $\pm$ 2.56 & 5.88 $\pm$ 2.53 & 5.80 $\pm$ 2.55 \\
+      DCN v2 (t) & 6.01 $\pm$ 2.78 & 5.96 $\pm$ 2.75 & 5.99 $\pm$ 2.27 & 6.03 $\pm$ 2.74 & 6.02 $\pm$ 2.73 \\
+      TransTab (d) / XTab (d) & 6.78 / 8.56 & 6.80 / 8.68 & 6.82 / 8.67 & 6.86 / 8.67 & 6.87 / 8.71 \\
+      \midrule
+      \rowcolor{HighlightRow}
+      \textbf{\color{Navy}ExcelFormer (ours)} & \textbf{4.11 $\pm$ 2.68} & \textbf{3.91 $\pm$ 2.60} & \textbf{3.62 $\pm$ 2.59} & \textbf{\color{Teal}3.20 $\pm$ 2.10} & \textbf{3.41 $\pm$ 2.12} \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \vspace{0.08cm}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.32\textwidth}
+      \accentcard[Navy]{Kiến trúc tự thân đã mạnh}{%
+        Ngay cả khi tắt DA (\textbf{No DA}: 4.11), ExcelFormer vẫn vượt XGBoost (4.20) \& FTT (4.32) đã tuning!}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \accentcard[Teal]{Mặc định thắng đối thủ đã tuning}{%
+        \textbf{\hidmix{} (d) = 3.62} không cần tuning vẫn thắng toàn bộ GBDTs (500 vòng) \& DNNs!}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \accentcard[Amber]{Vì sao Mix Tuned > Fully Tuned?}{%
+        Với cùng 50 vòng Optuna trên bảng nhỏ, tìm 2 tham số mixup hội tụ tốt hơn và ít overfit tập Val hơn 8 tham số.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 18: KẾT QUẢ TRÊN 21 TẬP DỮ LIỆU LỚN (TABLE 2)
+% ------------------------------------------------------------------------------
+\begin{frame}{Kết quả trên 21 tập dữ liệu lớn ($>10\text{K}$ đến $581\text{K}$ mẫu — Bảng 2)}
+  \framesubtitle{So sánh với 3 mô hình SOTA mạnh nhất (XGBoost, CatBoost, FT-Transformer) trên 5 random seeds}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.53\textwidth}
+      \vspace{0.05cm}
+      \begin{center}
+        \scriptsize
+        \setlength{\tabcolsep}{6.5pt}
+        \renewcommand{\arraystretch}{1.22}
+        \begin{tabular}{llc}
+          \toprule
+          \textbf{Chế độ} & \textbf{Mô hình} & \textbf{Rank ($\downarrow$, mean $\pm$ std)} \\
+          \midrule
+          \multirow{5}{*}{\textbf{Default}}
+            & XGBoost & 8.52 $\pm$ 1.86 \\
+            & CatBoost & 7.52 $\pm$ 2.44 \\
+            & FT-Transformer & 6.71 $\pm$ 1.74 \\
+            & Excel w/ \featmix{} & \underline{6.62 $\pm$ 2.44} \\
+            & \cellcolor{HighlightRow}\textbf{\color{Navy}Excel w/ \hidmix{}} & \cellcolor{HighlightRow}\textbf{\color{Teal}4.76 $\pm$ 1.95} \\
+          \midrule
+          \multirow{5}{*}{\textbf{Fine-tuned}}
+            & CatBoost & 6.24 $\pm$ 2.39 \\
+            & FT-Transformer & 5.19 $\pm$ 2.60 \\
+            & XGBoost & 4.29 $\pm$ 2.59 \\
+            & \cellcolor{RowAlt}\textbf{Excel (Mix Tuned)} & \cellcolor{RowAlt}\underline{2.38 $\pm$ 1.53} \\
+            & \cellcolor{HighlightRow}\textbf{\color{Navy}Excel (Fully Tuned)} & \cellcolor{HighlightRow}\textbf{\color{Teal}2.05 $\pm$ 1.40} \\
+          \bottomrule
+        \end{tabular}
+      \end{center}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \vspace{0.05cm}
+      \softcard[Teal]{1. Chế độ mặc định ấn tượng}{%
+        \textbf{Excel w/ \hidmix{} (4.76)} vượt xa XGBoost (8.52), CatBoost (7.52), FTT (6.71) mặc định — thậm chí \textbf{vượt cả FTT (5.19) và CatBoost (6.24) đã tuning}!}
+      \vspace{0.14cm}
+      \softcard[Navy]{2. Chế độ tinh chỉnh dẫn đầu tuyệt đối}{%
+        \textbf{Fully Tuned (2.05)} và \textbf{Mix Tuned (2.38)} bỏ xa Á quân XGBoost tuned (4.29) hơn 2 bậc hạng, với độ lệch chuẩn nhỏ nhất ($\pm 1.40$).}
+      \vspace{0.14cm}
+      \accentcard[Amber]{Khác biệt thú vị so với bảng nhỏ}{%
+        Trên bảng lớn, \textbf{Fully Tuned (2.05)} vượt \textbf{Mix Tuned (2.38)}: vì dữ liệu dồi dào giúp tập Val ổn định và khai thác tối đa việc tối ưu sâu kiến trúc.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 19: PHÂN TÍCH PHÂN TẦNG — CHỨNG MINH "SURE BET" (TABLE 3)
+% ------------------------------------------------------------------------------
+\begin{frame}{Kiểm chứng ``Sure Bet'': Phân tích phân tầng 7 nhóm dữ liệu (Bảng 3)}
+  \framesubtitle{Liệu ExcelFormer có bị yếu ở bất kỳ phân khúc bảng nào không? (Các đối thủ đều đã được tuning)}
+  \vspace{0.04cm}
+  \begin{center}
+    \scriptsize
+    \setlength{\tabcolsep}{4.6pt}
+    \renewcommand{\arraystretch}{1.22}
+    \begin{tabular}{lc|cc|cccc|l}
+      \toprule
+      \textbf{Phân nhóm dữ liệu} & \textbf{Tỷ lệ} & \textbf{Excel (d)} & \textbf{Excel (Mix)} & \textbf{FTT (t)} & \textbf{XGB (t)} & \textbf{Cat (t)} & \textbf{TabPFN (t)} & \textbf{Á quân (\#2)} \\
+      \midrule
+      Phân lớp (Classification) & 51\% & \textbf{3.88} & \textbf{\color{Teal}3.78} & 4.91 & 5.95 & 5.79 & \underline{3.95} & \color{Amber}\textbf{TabPFN} (chỉ phân lớp) \\
+      Hồi quy (Regression)      & 49\% & \underline{3.81} & \textbf{\color{Teal}3.17} & 4.49 & \underline{3.53} & 4.28 & / & \color{Amber}\textbf{XGBoost} (3.43 vs d) \\
+      \midrule
+      Số mẫu $\ge 500$          & 43\% & \textbf{3.85} & \textbf{\color{Teal}3.52} & 4.50 & \underline{4.39} & 5.15 & / & \color{Amber}\textbf{XGBoost} \\
+      Số mẫu $< 500$            & 57\% & \textbf{3.45} & \textbf{\color{Teal}3.18} & 4.38 & \underline{4.28} & 4.29 & / & \color{Amber}\textbf{XGBoost} \\
+      \midrule
+      Số cột $< 8$              & 32\% & \textbf{3.45} & \textbf{\color{Teal}3.27} & \underline{3.84} & 4.03 & 5.06 & / & \color{Amber}\textbf{FT-Transformer} \\
+      $8 \le$ Số cột $< 16$     & 38\% & \textbf{3.76} & \textbf{\color{Teal}3.17} & \underline{4.33} & 4.49 & 4.74 & / & \color{Amber}\textbf{FT-Transformer} \\
+      Số cột $\ge 16$           & 30\% & \textbf{3.62} & \textbf{\color{Teal}3.17} & 5.22 & 4.48 & \underline{4.14} & / & \color{Amber}\textbf{CatBoost} \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \vspace{0.12cm}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.485\textwidth}
+      \accentcard[Teal]{Không thiên lệch loại dữ liệu (Zero Dataset Bias)}{%
+        \textbf{ExcelFormer (Mix Tuned)} đứng \textbf{\#1 ở cả 7/7 phân nhóm}; phiên bản mặc định \textbf{\hidmix{} (d)} đứng \textbf{\#1 ở 6/7 phân nhóm} (chỉ sau XGBoost tuned một chút ở Hồi quy).}
+    \end{column}
+    \begin{column}{0.485\textwidth}
+      \softcard[Amber]{Điểm đắt giá: Vị trí Á quân liên tục đổi chủ!}{%
+        TabPFN chỉ làm phân lớp; FTT mạnh khi $<16$ cột; CatBoost mạnh khi $\ge 16$ cột; XGBoost mạnh hồi quy. $\Rightarrow$ Chỉ \textbf{ExcelFormer} giải tỏa được bài toán chọn mô hình!}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 20: ABLATION STUDY (TABLE 4 & TABLE 5)
+% ------------------------------------------------------------------------------
+\begin{frame}{Nghiên cứu cắt bỏ (Ablation Study — Bảng 4 \& Bảng 5)}
+  \framesubtitle{Kiểm chứng đóng góp riêng lẻ và tính cộng hưởng của từng mô-đun kiến trúc và tăng cường dữ liệu}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.52\textwidth}
+      \textbf{\color{Navy}1. Kiến trúc (Bảng 4 — không dùng DA)}
+      \vspace{0.05cm}
+      \begin{center}
+        \resizebox{0.89\linewidth}{!}{%
+        \begin{tikzpicture}
+          \foreach \y/\lbl/\val/\col in {%
+            5.0/{Baseline (Vanilla Attn + Kaiming + MLP)}/4.31/TextMuted,%
+            4.1/{+ SPA (Semi-Permeable Attn)}/3.87/NavyLight,%
+            3.2/{+ IAI ($\gamma=10^{-4}$)}/3.73/NavyLight,%
+            2.3/{+ Tanh-GLU}/3.71/NavyLight,%
+            1.4/{+ SPA + IAI (Cộng hưởng!)}/2.45/Amber,%
+            0.5/{+ SPA + IAI + GLU (ExcelFormer)}/2.31/Teal%
+          } {
+            \node[anchor=east, font=\scriptsize\bfseries, text=TextDark] at (0, \y) {\lbl};
+            \fill[\col, rounded corners=2pt] (0.15, \y-0.25) rectangle (0.15 + \val*0.92, \y+0.25);
+            \node[anchor=west, font=\scriptsize\bfseries, text=\col] at (0.22 + \val*0.92, \y) {\val};
+          }
+          \draw[SlateBorder, thick] (0.15, 0.05) -- (0.15, 5.45);
+          \node[font=\tiny\color{TextMuted}, anchor=west] at (0.15, -0.22) {Average Rank ($\downarrow$ càng thấp càng tốt)};
+        \end{tikzpicture}%
+        }
+      \end{center}
+      \vspace{-0.04cm}
+      {\footnotesize\color{Navy}\textbf{Nhận xét:} SPA, IAI và GLU đều giúp cải thiện riêng lẻ; đặc biệt \textbf{SPA + IAI cộng hưởng nhảy vọt} (4.31 $\to$ 2.45), kết hợp thêm GLU đạt \textbf{2.31 $\pm$ 1.46}!}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \textbf{\color{Navy}2. Tăng cường dữ liệu (Bảng 5)}
+      \vspace{0.08cm}
+      \begin{center}
+        \scriptsize
+        \setlength{\tabcolsep}{6.5pt}
+        \renewcommand{\arraystretch}{1.18}
+        \begin{tabular}{llc}
+          \toprule
+          \textbf{Backbone} & \textbf{Phương pháp} & \textbf{Rank ($\downarrow$)} \\
+          \midrule
+          \multirow{5}{*}{FT-Transformer}
+            & N/A & 3.28 $\pm$ 1.66 \\
+            & \color{Crimson}Vanilla Mixup & \color{Crimson}3.80 $\pm$ 1.39 \\
+            & CutMix & 2.91 $\pm$ 1.37 \\
+            & \featmix{} & \underline{2.50 $\pm$ 1.03} \\
+            & \cellcolor{HighlightRow}\textbf{\hidmix{}} & \cellcolor{HighlightRow}\textbf{\color{Teal}2.24 $\pm$ 1.00} \\
+          \midrule
+          \multirow{5}{*}{ExcelFormer}
+            & N/A & 3.68 $\pm$ 1.43 \\
+            & Vanilla Mixup & 3.46 $\pm$ 1.63 \\
+            & CutMix & 2.88 $\pm$ 1.21 \\
+            & \featmix{} & \underline{2.38 $\pm$ 1.25} \\
+            & \cellcolor{HighlightRow}\textbf{\hidmix{}} & \cellcolor{HighlightRow}\textbf{\color{Teal}2.36 $\pm$ 1.03} \\
+          \bottomrule
+        \end{tabular}
+      \end{center}
+      \vspace{0.04cm}
+      {\footnotesize\color{TextDark}\textbf{Thứ tự nhất quán:} \textcolor{Teal}{\textbf{Hid-Mix $>$ Feat-Mix}} $>$ CutMix $>$ N/A $\ge$ Mixup (\textcolor{Crimson}{Mixup làm hại FTT!}).}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ==============================================================================
+% PHẦN 6: ĐỐI CHIẾU MÃ NGUỒN, PHẢN BIỆN & KẾT LUẬN
+% ==============================================================================
+\section{Đối chiếu mã nguồn, Phản biện \& Kết luận}
+
+% ------------------------------------------------------------------------------
+% SLIDE 21: ĐỐI CHIẾU PAPER VS SOURCE CODE
+% ------------------------------------------------------------------------------
+\begin{frame}{Đối chiếu chi tiết giữa Bài báo và Mã nguồn chính thức (\texttt{ExcelFormer/})}
+  \framesubtitle{Những chi tiết cài đặt then chốt cần nắm rõ trước khi tái lập thực nghiệm (Reproducibility)}
+  \vspace{0.05cm}
+  \begin{center}
+    \scriptsize
+    \setlength{\tabcolsep}{6pt}
+    \renewcommand{\arraystretch}{1.26}
+    \begin{tabular}{p{2.5cm}p{4.6cm}p{5.9cm}}
+      \toprule
+      \textbf{Thành phần} & \textbf{Mô tả trong Paper (KDD '24)} & \textbf{Cài đặt thực tế trong Mã nguồn} \\
+      \midrule
+      \textbf{1. Mask của SPA} &
+        Eq. (2): $M[i,j] = -\infty$ nếu $I(\mathbf{f}_i) > I(\mathbf{f}_j)$ (ghi dùng $-10^5$). &
+        Sort cột giảm dần theo MI trước, rồi dùng \textbf{Causal Mask} \texttt{j <= i} với \texttt{-1e4} (\texttt{bin/excel\_former.py}). \\
+      \rowcolor{RowAlt}
+      \textbf{2. Phạm vi IAI} &
+        Áp dụng $\operatorname{Var}(w) = 10^{-4}\operatorname{Var}_{\text{prev}}$ cho toàn bộ tham số module SPA. &
+        Áp dụng \texttt{init\_scale=0.01} cho \texttt{W\_q, W\_k, W\_v} của SPA \textbf{và cả} \texttt{linear0} của tầng \textbf{GLU}. \\
+      \textbf{3. Vị trí \featmix{}} &
+        Mô tả hoán đổi trực tiếp trên dữ liệu đầu vào $x_1, x_2 \in \mathbb{R}^f$. &
+        Áp dụng sau \texttt{Tokenizer} trên $z^{(0)} \in \mathbb{R}^{f\times d}$ (tương đương toán học vì Tokenizer độc lập từng cột). \\
+      \rowcolor{RowAlt}
+      \textbf{4. Prediction Head} &
+        Eq. (5) ghi \textit{sigmoid} cho cả nhị phân và hồi quy. &
+        Đầu ra tuyến tính; hồi quy dùng \texttt{F.mse\_loss} trực tiếp trên nhãn đã chuẩn hóa (không qua sigmoid). \\
+      \textbf{5. Lịch học (LR)} &
+        Chỉ nêu AdamW, $\text{lr} = 10^{-4}$, early stopping patience $= 32$. &
+        Có \textbf{10 epoch Linear Warmup} + \textbf{CosineAnnealingLR}; miễn Weight Decay cho tokenizer, norm và bias. \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 22: PHÂN TÍCH PHẢN BIỆN & GỢI MỞ CẢI TIẾN
+% ------------------------------------------------------------------------------
+\begin{frame}{Thảo luận phản biện: Hạn chế của bài báo \& Gợi mở cho thực nghiệm}
+  \framesubtitle{Góc nhìn nghiên cứu nhằm chuẩn bị cho giai đoạn chạy lại thực nghiệm và đề xuất cải tiến nhỏ}
+  \vspace{0.05cm}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.485\textwidth}
+      \softcard[Crimson]{1. Hạn chế của Univariate Mutual Information}{%
+        MI chỉ đo phụ thuộc \textit{đơn biến} $I(\mathbf{f}_i; y)$. Nếu 2 cột độc lập có MI $\approx 0$ nhưng tương tác bậc cao quyết định nhãn (ví dụ \textbf{XOR}: $y = x_1 \oplus x_2$), MI sẽ đánh giá thấp cả hai cột trong SPA và \featmix{}.\\[3pt]
+        \textbf{\color{Teal}Gợi mở cải tiến:} Thử nghiệm thay MI bằng độ quan trọng có xét tương tác (Permutation Importance, Tree/RF Gain hoặc SHAP).}
+      \vspace{0.15cm}
+      \softcard[Amber]{2. Độ phức tạp bậc hai $O(f^2)$ theo số cột}{%
+        Với bảng cực rộng ($f > 1000$ cột), ma trận attention $f \times f$ tốn nhiều VRAM (code phải hạ batch size xuống 16).\\[3pt]
+        \textbf{\color{Teal}Gợi mở:} Đánh giá tùy chọn \texttt{kv\_compression} (Linformer) vốn có sẵn trong code nhưng mặc định bị tắt.}
+    \end{column}
+    \begin{column}{0.485\textwidth}
+      \softcard[Navy]{3. Chi tiết tiền xử lý cần cẩn trọng khi chạy lại}{%
+        Trong \texttt{run\_default\_config\_excel.py}:
+        \begin{itemize}\setlength\itemsep{2pt}
+          \item \texttt{CatBoostEncoder} gọi \texttt{.fit(train)} rồi \texttt{.transform(train)} thay vì \texttt{.fit\_transform(train)} $\Rightarrow$ tiềm ẩn nguy cơ \textbf{target leakage} nhẹ trên tập train.
+          \item Các cột categorical sau mã hóa ghép trực tiếp vào \texttt{X\_num} mà \textit{không} đi qua \texttt{QuantileTransformer}.
+        \end{itemize}
+        \textbf{\color{Teal}Gợi mở:} Kiểm chứng thực nghiệm hiệu quả khi chuẩn hóa lại pipeline tiền xử lý này.}
+      \vspace{0.15cm}
+      \softcard[NavyLight]{4. Chi phí suy luận \& Tính giải thích}{%
+        Tốc độ suy luận trên CPU và khả năng giải thích trực quan cho nghiệp vụ vẫn là lợi thế của GBDT so với Transformer.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 23: KẾT LUẬN & TÀI LIỆU THAM KHẢO
+% ------------------------------------------------------------------------------
+\begin{frame}{Kết luận \& Tài liệu tham khảo chính}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \textbf{\color{Navy}Tóm tắt đóng góp cốt lõi của ExcelFormer:}
+      \vspace{0.08cm}
+      \begin{itemize}\setlength\itemsep{4.5pt}
+        \item \badge[Teal]{P1} \textbf{SPA + IAI:} Phá vỡ tính bất biến quay, cô lập cột nhiễu và duy trì Dynamical Isometry để học tương tác thưa.
+        \item \badge[Teal]{P2} \textbf{\hidmix{} \& \featmix{}:} Tăng cường dữ liệu chuyên biệt cho bảng, tránh xung đột tuyến tính của Vanilla Mixup và vượt trội CutMix.
+        \item \badge[Teal]{P3} \textbf{Tanh-GLU:} Nâng cao năng lực khớp biên quyết định bất quy tắc với chi phí tính toán tương đương FT-Transformer.
+      \end{itemize}
+      \vspace{0.14cm}
+      \accentcard[Navy]{Thông điệp chính (Key Takeaway)}{%
+        ExcelFormer chứng minh Deep Learning có thể trở thành lựa chọn \textbf{``Sure Bet''} trên cả bảng nhỏ lẫn bảng lớn — vượt GBDT đã tuning ngay cả ở \textbf{cấu hình mặc định}.}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Navy}Tài liệu tham khảo chọn lọc:}
+      \vspace{0.06cm}
+      \scriptsize
+      \begin{enumerate}\setlength\itemsep{4pt}
+        \item \textbf{J. Chen*, J. Yan* et al. (2024).} \textit{Can a Deep Learning Model be a Sure Bet for Tabular Prediction?} ACM SIGKDD '24.
+        \item \textbf{L. Grinsztajn, E. Oyallon, G. Varoquaux (2022).} \textit{Why do tree-based models still outperform deep learning on typical tabular data?} NeurIPS '22.
+        \item \textbf{Y. Gorishniy et al. (2021).} \textit{Revisiting Deep Learning Models for Tabular Data (FT-Transformer).} NeurIPS '21.
+        \item \textbf{A. Y. Ng (2004).} \textit{Feature selection, $L_1$ vs. $L_2$ regularization, and rotational invariance.} ICML '04.
+        \item \textbf{N. Shazeer (2020).} \textit{GLU Variants Improve Transformer.} arXiv:2002.05202.
+        \item \textbf{H. Zhang et al. (2018).} \textit{Mixup: Beyond Empirical Risk Minimization.} ICLR '18.
+        \item \textbf{A. M. Saxe et al. (2014).} \textit{Exact solutions to the nonlinear dynamics of learning in deep linear neural networks.} ICLR '14.
+      \end{enumerate}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% SLIDE 24: CẢM ƠN & Q&A
+% ------------------------------------------------------------------------------
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture, overlay]
+    \fill[Navy] (current page.south west) rectangle (current page.north east);
+    \fill[Teal] (current page.south west) rectangle ([xshift=0.45cm]current page.north west);
+    \fill[Amber] ([xshift=4.8cm, yshift=-0.85cm]current page.west) rectangle ([xshift=11.2cm, yshift=-0.93cm]current page.west);
+    \node[text=white, font=\Huge\bfseries] at ([yshift=0.65cm]current page.center) {Cảm ơn thầy và các bạn đã lắng nghe!};
+    \node[text=Teal!45!white, font=\Large] at ([yshift=-0.25cm]current page.center) {Q \& A — Thảo luận \& Góp ý};
+    \node[text=white!75!Navy, font=\footnotesize] at ([yshift=-1.85cm]current page.center)
+      {ExcelFormer (KDD '24) \;$\cdot$\; Khai phá dữ liệu và Học máy \;$\cdot$\; Khoa Toán - Cơ - Tin học, ĐH KHTN};
+  \end{tikzpicture}
+\end{frame}
+
+% ==============================================================================
+% PHỤ LỤC DỰ PHÒNG (BACKUP SLIDES CHO PHẦN HỎI ĐÁP)
+% ==============================================================================
+\appendix
+
+% ------------------------------------------------------------------------------
+% BACKUP A: KHÔNG GIAN TÌM KIẾM OPTUNA (TRÍCH TỪ MÃ NGUỒN)
+% ------------------------------------------------------------------------------
+\begin{frame}{Phụ lục A: Không gian tìm kiếm siêu tham số Optuna (trích từ mã nguồn)}
+  \framesubtitle{Nguồn: \texttt{tune\_only\_mix.py} và \texttt{tune\_fully\_after\_mix\_tune.py} — đều chạy 50 vòng Optuna}
+  \vspace{0.02cm}
+  \begin{center}
+    \scriptsize
+    \setlength{\tabcolsep}{7.5pt}
+    \renewcommand{\arraystretch}{1.2}
+    \begin{tabular}{llll}
+      \toprule
+      \textbf{Siêu tham số} & \textbf{Mặc định (Default)} & \textbf{Mix Tuned (50 vòng)} & \textbf{Fully Tuned (50 vòng)} \\
+      \midrule
+      \texttt{mix\_type} & \texttt{hidden\_mix} / \texttt{feat\_mix} & \texttt{\{feat, hidden, none\}} & \texttt{\{feat, hidden, none\}} \\
+      \texttt{beta} ($\alpha_H, \alpha_F$) & $0.5$ & $\text{Uniform}[0.1,\; 3.0]$ & $\text{Uniform}[0.1,\; 3.0]$ \\
+      \midrule
+      \texttt{n\_layers} ($L$) & $3$ & Cố định ($3$) & $\text{Int}[2,\; 5]$ \\
+      \texttt{n\_heads} ($H$) & $32$ & Cố định ($32$) & $\{4, 8, 16, 32\}$ \\
+      \texttt{d\_token} ($d$) & $256$ & Cố định ($256$) & $\{64, 128, 256\}$ \\
+      \texttt{residual\_dropout} & $0.0$ & Cố định ($0.0$) & $\text{Uniform}[0.0,\; 0.5]$ \\
+      \texttt{attention\_dropout} & $0.3$ & Cố định ($0.3$) & Cố định ($0.3$) \\
+      \texttt{init\_scale} ($\sqrt{\gamma}$) & $0.01$ & Cố định ($0.01$) & Cố định ($0.01$) \\
+      \midrule
+      \texttt{lr} & $10^{-4}$ & Cố định ($10^{-4}$) & $\text{LogUniform}[3\cdot 10^{-5},\; 10^{-3}]$ \\
+      \texttt{weight\_decay} & $0.0$ & Cố định ($0.0$) & $0$ hoặc $\text{LogUniform}[10^{-6},\; 10^{-3}]$ \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \vspace{0.08cm}
+  {\scriptsize\color{TextMuted}\textit{Ghi chú:} Trong mã nguồn, \texttt{Fully Tuned} luôn nạp cấu hình tốt nhất của \texttt{Mix Tuned} làm điểm xuất phát đầu tiên (\texttt{study.enqueue\_trial}).}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% BACKUP B: Ý NGHĨA PHÂN PHỐI BETA(0.5, 0.5) & TÍNH LOSS MIXUP
+% ------------------------------------------------------------------------------
+\begin{frame}{Phụ lục B: Phân phối $\operatorname{Beta}(\alpha, \alpha)$ \& Hàm mất mát khi trộn nhãn}
+  \begin{columns}[T, onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{center}
+        \resizebox{0.92\linewidth}{!}{%
+        \begin{tikzpicture}
+          \draw[-{Stealth}, thick, Navy] (0,0) -- (5.8,0) node[right, font=\scriptsize] {$\lambda$};
+          \draw[-{Stealth}, thick, Navy] (0,0) -- (0,3.6) node[above, font=\scriptsize] {$p(\lambda)$};
+          \node[below, font=\scriptsize] at (0,0) {$0$};
+          \node[below, font=\scriptsize] at (2.7,0) {$0.5$};
+          \node[below, font=\scriptsize] at (5.4,0) {$1$};
+
+          \draw[TextMuted, dashed, thick] (0, 1.3) -- (5.4, 1.3) node[right, font=\scriptsize] {$\alpha=1$ (Đều)};
+
+          \draw[Amber, thick, domain=0:5.4, samples=60] plot (\x, {1.3 * 6 * (\x/5.4) * (1 - \x/5.4)});
+          \node[font=\scriptsize\bfseries, text=Amber] at (2.7, 2.35) {$\alpha=2$ (tập trung $0.5$)};
+
+          \draw[Teal, ultra thick, domain=0.22:5.18, samples=80] plot (\x, {0.415 / sqrt((\x/5.4) * (1 - \x/5.4))});
+          \node[font=\scriptsize\bfseries, text=Teal, align=center] at (1.55, 3.05) {$\alpha=0.5$ (Mặc định)\\[-2pt]hình chữ U};
+        \end{tikzpicture}%
+        }
+      \end{center}
+      \vspace{-0.08cm}
+      {\footnotesize\color{TextDark}\textbf{Tại sao chọn mặc định $\alpha = 0.5$?} Xác suất tập trung ở gần $0$ và $1$ $\Rightarrow$ mẫu tổng hợp chủ yếu nằm gần một trong hai mẫu thực, tránh tạo quá nhiều mẫu lai 50--50 quá xa phân phối gốc!}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \softcard[Navy]{Cách tính Loss trong mã nguồn (\texttt{run\_default\_config\_excel.py})}{%
+        Với hệ số $\lambda \in [0,1]$ ($\lambda_H$ cho \hidmix{}, $\Lambda$ theo MI cho \featmix{}):
+        \begin{itemize}\setlength\itemsep{3.5pt}
+          \item \textbf{Hồi quy (MSE Loss):} Trộn nhãn trước rồi tính MSE:
+          \[
+            \mathcal{L} = \operatorname{MSE}\!\left(\hat{y},\; \lambda y_1 + (1-\lambda) y_2\right)
+          \]
+          \item \textbf{Phân lớp (Cross-Entropy / BCE):} Tổ hợp lồi của 2 loss:
+          \[
+            \mathcal{L} = \lambda\,\mathcal{L}_{\text{CE}}(\hat{y}, y_1) + (1-\lambda)\,\mathcal{L}_{\text{CE}}(\hat{y}, y_2)
+          \]
+          {\scriptsize(Tương đương toán học với Cross-Entropy trên nhãn mềm $\lambda y_1 + (1-\lambda)y_2$.)}
+        \end{itemize}}
+      \vspace{0.12cm}
+      \softcard[Teal]{Quy tắc Batch Size theo số cột $f$ (trên bộ Grinsztajn)}{%
+        $f \le 32 \Rightarrow 512$; \; $f \le 100 \Rightarrow 128$; \; $f \le 1000 \Rightarrow 32$; \; $f > 1000 \Rightarrow 16$.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\end{document}

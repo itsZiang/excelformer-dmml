@@ -1,0 +1,28 @@
+# LaTeX intermediate files (keep main.pdf tracked)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.nav
+*.out
+*.snm
+*.synctex.gz
+*.toc
+*.vrb
+*.xdv
+
+# Python / ML artifacts
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+ExcelFormer/cache/
+ExcelFormer/result/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
