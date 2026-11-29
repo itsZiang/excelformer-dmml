@@ -187,7 +187,7 @@ def normalize(
         normalizer = sklearn.preprocessing.QuantileTransformer(
             output_distribution='normal',
             n_quantiles=max(min(X['train'].shape[0] // 30, 1000), 10),
-            subsample=1e9,
+            subsample=1_000_000_000,
             random_state=seed,
         )
         noise = 1e-3

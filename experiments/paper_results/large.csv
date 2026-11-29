@@ -1,0 +1,6 @@
+dataset,feat_mix,hidden_mix,metric
+Ailerons,-0.0001689,-0.0001627,neg_rmse
+sulfur,-0.01840,-0.01740,neg_rmse
+bank-marketing,0.8900,0.8865,roc_auc
+MagicTelescope,0.9338,0.9366,roc_auc
+eye,0.7144,0.7209,accuracy

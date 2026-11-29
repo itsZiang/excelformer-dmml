@@ -1,0 +1,14 @@
+catboost
+gensim
+lightgbm
+matplotlib
+numpy
+optuna
+pandas
+scipy
+scikit-learn
+tomli
+tomli-w
+typing_extensions>=4.16.0
+xgboost>=1.5.0
+zero>=0.9.1

@@ -1,0 +1,33 @@
+dataset,feat_mix,hidden_mix,metric
+Absenteeism at work,0.8579,0.8665,roc_auc
+Climate Model Simulation Crashes,0.9574,0.9776,roc_auc
+HCV data,0.9982,0.9942,roc_auc
+Parkinson Dataset,0.9167,0.9253,roc_auc
+QSAR Bioconcentration classes,0.7721,0.8331,roc_auc
+Quality Assessment of DC,0.5490,0.5294,roc_auc
+User Knowledge Modeling,0.9771,0.9771,roc_auc
+Z-Alizadeh Sani,0.8385,0.8863,roc_auc
+Real Estate DataSet,0.9176,0.8894,roc_auc
+Startup Success Prediction,0.9938,0.9914,roc_auc
+Store Data Performance,0.7632,0.7632,roc_auc
+The Estonia Disaster Passenger List,0.7572,0.7559,roc_auc
+chronic kidney disease,0.9993,1.0000,roc_auc
+AAPL_stock_price_2021_2022_1,-1.3351,-0.7599,neg_rmse
+ELE-1,-736.04,-736.25,neg_rmse
+Fish-market,-72.073,-70.419,neg_rmse
+HappinessRank_2015,-0.1402,-0.0753,neg_rmse
+Indian-Liver-Patient-Patient,0.7133,0.6984,roc_auc
+Intersectional-Bias-Assessment,0.9953,0.9958,roc_auc
+analcatdata_creditscore,1.0000,1.0000,roc_auc
+bodyfat,-1.0621,-0.7597,neg_rmse
+boston_corrected,-3.0906,-3.6336,neg_rmse
+cps_85_wages,-4.3197,-4.4261,neg_rmse
+disclosure_z,-21506,-21374,neg_rmse
+fruitfly,-15.856,-15.752,neg_rmse
+hungarian,0.8446,0.8596,roc_auc
+lowbwt,-419.24,-421.87,neg_rmse
+residential_building,-351.46,-210.01,neg_rmse
+rmftsa_ladata,-2.0287,-1.8550,neg_rmse
+strikes,-586.03,-592.41,neg_rmse
+weather_ankara,-1.7222,-1.3999,neg_rmse
+yacht_hydrodynamics,-0.8310,-0.9270,neg_rmse

@@ -94,6 +94,7 @@ class MultiheadAttention(nn.Module):
         self.W_out = nn.Linear(d, d) if n_heads > 1 else None
         self.n_heads = n_heads
         self.dropout = nn.Dropout(dropout) if dropout else None
+        self.dropout_p = float(dropout) if dropout else 0.0
 
         for i, m in enumerate([self.W_q, self.W_k, self.W_v]):
             # all small
@@ -136,6 +137,26 @@ class MultiheadAttention(nn.Module):
             v = value_compression(v.transpose(1, 2)).transpose(1, 2)
         else:
             assert value_compression is None
+            # Fast path: the mask from get_attention_mask is the causal mask
+            # (query i attends to keys j <= i), so fused SDPA gives the same
+            # result without materialising a (batch*heads, f, f) mask tensor.
+            batch_size, n_tokens, d = q.shape
+            d_head = d // self.n_heads
+
+            def split_heads(t: Tensor) -> Tensor:
+                return t.reshape(batch_size, n_tokens, self.n_heads, d_head).transpose(1, 2)
+
+            x = F.scaled_dot_product_attention(
+                split_heads(q),
+                split_heads(k),
+                split_heads(v),
+                dropout_p=self.dropout_p if self.training else 0.0,
+                is_causal=True,
+            )
+            x = x.transpose(1, 2).reshape(batch_size, n_tokens, d)
+            if self.W_out is not None:
+                x = self.W_out(x)
+            return x
 
         batch_size = len(q)
         d_head_key = k.shape[-1] // self.n_heads

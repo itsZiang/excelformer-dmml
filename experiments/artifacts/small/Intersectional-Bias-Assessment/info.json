@@ -1,0 +1,12 @@
+{
+  "task_type": "binclass",
+  "n_classes": null,
+  "n_num_features": 14,
+  "n_cat_features": 4,
+  "train_size": 640,
+  "val_size": 160,
+  "test_size": 200,
+  "y_info_from_benchmark": {
+    "policy": "default"
+  }
+}

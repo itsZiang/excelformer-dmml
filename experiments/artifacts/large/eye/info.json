@@ -1,0 +1,12 @@
+{
+  "task_type": "multiclass",
+  "n_classes": 3,
+  "n_num_features": 26,
+  "n_cat_features": 0,
+  "train_size": 6998,
+  "val_size": 1750,
+  "test_size": 2188,
+  "y_info_from_benchmark": {
+    "policy": "default"
+  }
+}

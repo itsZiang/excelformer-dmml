@@ -26,3 +26,7 @@ ExcelFormer/result/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Experiment outputs
+experiments/results/
+experiments/cache/

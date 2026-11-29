@@ -1,0 +1,14 @@
+{
+  "task_type": "regression",
+  "n_classes": null,
+  "n_num_features": 5,
+  "n_cat_features": 0,
+  "train_size": 221,
+  "val_size": 56,
+  "test_size": 70,
+  "y_info_from_benchmark": {
+    "policy": "default",
+    "mean": 147.2922821044922,
+    "std": 17.150123596191406
+  }
+}
