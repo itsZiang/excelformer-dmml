@@ -71,7 +71,35 @@ def _mutual_information(dataset: Dataset, cache_path: Path) -> np.ndarray:
     return scores
 
 
-def load_dataset(group: str, name: str) -> PreparedData:
+CAT_ENCODINGS = ("catboost", "catboost_oof")
+
+
+def encode_categorical(X_cat: dict[str, np.ndarray], y_train: np.ndarray, classification: bool,
+                       encoding: str = "catboost", n_folds: int = 5, seed: int = 0) -> dict[str, np.ndarray]:
+    """Categorical features -> CatBoostEncoder target statistics.
+
+    "catboost" (the authors' code): fit on train, then transform every split without y, so each
+    training row is encoded with target statistics that include its own label (target leakage).
+    "catboost_oof": val / test exactly as above, but every training row is encoded by an encoder fit on
+    the other n_folds - 1 folds (cross-fitting, as sklearn's TargetEncoder.fit_transform does), so a
+    training row never sees its own label."""
+    if encoding not in CAT_ENCODINGS:
+        raise ValueError(f"cat encoding must be one of {CAT_ENCODINGS}, got {encoding!r}")
+    cols = list(range(X_cat["train"].shape[1]))
+    encoder = CatBoostEncoder(cols=cols, return_df=False).fit(X_cat["train"], y_train)
+    encoded = {split: encoder.transform(X_cat[split]).astype(np.float32) for split in X_cat}
+    if encoding == "catboost_oof":
+        from sklearn.model_selection import KFold, StratifiedKFold
+        splitter = (StratifiedKFold if classification else KFold)(n_folds, shuffle=True, random_state=seed)
+        oof = np.empty_like(encoded["train"])
+        for fit_ids, held_out in splitter.split(X_cat["train"], y_train):
+            fold_encoder = CatBoostEncoder(cols=cols, return_df=False).fit(X_cat["train"][fit_ids], y_train[fit_ids])
+            oof[held_out] = fold_encoder.transform(X_cat["train"][held_out]).astype(np.float32)
+        encoded["train"] = oof
+    return encoded
+
+
+def load_dataset(group: str, name: str, cat_encoding: str = "catboost") -> PreparedData:
     path = dataset_dir(group, name)
     dataset = transform_dataset(
         Dataset.from_dir(path),
@@ -85,13 +113,11 @@ def load_dataset(group: str, name: str) -> PreparedData:
     # The authors pick the batch size from dataset.n_features after the CatBoost columns were
     # added to X_num but while X_cat is still set, so categorical features count twice.
     n_features_for_batch = dataset.n_features
-    if config.CATBOOST_ENCODE and dataset.X_cat is not None:
-        encoder = CatBoostEncoder(
-            cols=list(range(dataset.n_cat_features)), return_df=False
-        ).fit(dataset.X_cat["train"], dataset.y["train"])
+    has_categorical = dataset.X_cat is not None
+    if config.CATBOOST_ENCODE and has_categorical:
+        encoded = encode_categorical(dataset.X_cat, dataset.y["train"], not dataset.is_regression, cat_encoding)
         for split in ["train", "val", "test"]:
-            encoded = encoder.transform(dataset.X_cat[split]).astype(np.float32)
-            dataset.X_num[split] = np.concatenate([encoded, dataset.X_num[split]], axis=1)
+            dataset.X_num[split] = np.concatenate([encoded[split], dataset.X_num[split]], axis=1)
         n_features_for_batch = dataset.n_features
         dataset.X_cat = None
     elif dataset.X_cat is not None:
@@ -99,7 +125,9 @@ def load_dataset(group: str, name: str) -> PreparedData:
 
     X, _, y = prepare_tensors(dataset, device="cpu")
 
-    scores = _mutual_information(dataset, config.CACHE_DIR / "mi" / group / f"{name}.npy")
+    # the MI (feature order) depends on the encoded values: one cache file per encoding
+    suffix = f"__{cat_encoding}" if has_categorical and cat_encoding != "catboost" else ""
+    scores = _mutual_information(dataset, config.CACHE_DIR / "mi" / group / f"{name}{suffix}.npy")
     order = np.argsort(-scores)
     X = {split: value[:, order] for split, value in X.items()}
     mi_weights = torch.from_numpy(scores[order] / max(scores.sum(), 1e-12)).float()

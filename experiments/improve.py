@@ -40,7 +40,7 @@ import train  # noqa: E402
 
 TOPK = 5  # every run also records the top-k checkpoint ensemble (no extra training)
 BASE = {"mix_type": "hidden_mix", "tokenizer": "glu", "periodic_sigma": 0.1, "ema_decay": 0.0,
-        "min_steps": 1, "c_mixup_bandwidth": 0.0}
+        "min_steps": 1, "c_mixup_bandwidth": 0.0, "cat_encoding": "catboost"}
 TOPK_SCORE = "test_score_topk_ensemble"
 CONFIGS: dict[str, dict] = {
     # name: training settings, or {"same_runs_as": other config} for a different score of the same runs;
@@ -60,12 +60,14 @@ CONFIGS: dict[str, dict] = {
     "more_steps+topk": {"same_runs_as": "more_steps", "score": TOPK_SCORE},
     "hybrid+topk":     {"same_runs_as": "hybrid", "score": TOPK_SCORE},
     "c_mixup+topk":    {"same_runs_as": "c_mixup", "score": TOPK_SCORE},
+    # round 3: no target leakage in the categorical encoding (only datasets with categorical features)
+    "cat_oof":      {**BASE, "cat_encoding": "catboost_oof", "needs_categorical": True},
+    "cat_oof+topk": {"same_runs_as": "cat_oof", "score": TOPK_SCORE},
     # 5 + 6 + 7 + top-k; run it once the single ones are known
     "round2":       {**BASE, "min_steps": 4, "tokenizer": "hybrid", "c_mixup_bandwidth": 0.5,
                      "score": TOPK_SCORE},
 }
-DEFAULT_CONFIGS = ["original", "topk", "more_steps", "hybrid", "c_mixup",
-                   "more_steps+topk", "hybrid+topk", "c_mixup+topk"]
+DEFAULT_CONFIGS = ["original", "topk", "cat_oof", "cat_oof+topk"]
 DESCRIPTIONS = {
     "original": "ExcelFormer + Hid-Mix, default settings (reference)",
     "periodic": "periodic tokenizer (PLR embeddings, sigma 0.1, 48 frequencies) instead of the GLU tokenizer",
@@ -80,6 +82,8 @@ DESCRIPTIONS = {
     "hybrid+topk": f"hybrid, scored by the top-{TOPK} ensemble",
     "c_mixup+topk": f"c_mixup, scored by the top-{TOPK} ensemble",
     "round2": f"more_steps + hybrid + c_mixup, scored by the top-{TOPK} ensemble",
+    "cat_oof": "categorical features target-encoded out-of-fold on train (no own-label leakage)",
+    "cat_oof+topk": f"cat_oof, scored by the top-{TOPK} ensemble",
 }
 REFERENCE = "original"
 
@@ -98,8 +102,10 @@ def score_field(name: str) -> str:
 
 
 def runs_on(name: str, group: str, dataset: str) -> bool:
-    tasks = CONFIGS[training_config(name)].get("tasks")
-    return tasks is None or data_utils.read_info(group, dataset)["task_type"] in tasks
+    settings, info = CONFIGS[training_config(name)], data_utils.read_info(group, dataset)
+    if settings.get("needs_categorical") and not info.get("n_cat_features"):
+        return False
+    return settings.get("tasks") is None or info["task_type"] in settings["tasks"]
 
 
 def result_path(name: str, group: str, dataset: str, seed: int) -> Path:
@@ -109,12 +115,12 @@ def result_path(name: str, group: str, dataset: str, seed: int) -> Path:
 # --------------------------------------------------------------------------- one run
 def improve_run(name: str, group: str, dataset_name: str, seed: int, max_epochs: int, patience: int,
                 max_train_rows: int | None = None) -> dict[str, Any]:
-    settings = {**BASE, **{k: v for k, v in CONFIGS[name].items() if k not in ("score", "tasks")}}
+    settings = {**BASE, **{k: v for k, v in CONFIGS[name].items() if k not in ("score", "tasks", "needs_categorical")}}
     model = None
     head = {"config": name, "group": group, "dataset": dataset_name, "seed": seed, **settings}
     try:
         train.seed_everything(seed)
-        data = data_utils.load_dataset(group, dataset_name)
+        data = data_utils.load_dataset(group, dataset_name, cat_encoding=settings["cat_encoding"])
         if max_train_rows:  # debugging only: a smaller training set
             data.X["train"], data.y["train"] = data.X["train"][:max_train_rows], data.y["train"][:max_train_rows]
         batch_size = improvements.capped_batch_size(config.batch_size(dataset_name, data.n_features_for_batch),

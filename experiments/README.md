@@ -105,6 +105,17 @@ So sánh ExcelFormer **gốc** với ExcelFormer **sau cải tiến**, trực ti
 
 Chi phí: `hybrid` và `c_mixup` có tốc độ gần như như bản gốc. `more_steps` làm số bước mỗi epoch tăng tới 4 lần trên bộ nhỏ (run vẫn chỉ vài chục giây).
 
+Kết quả vòng 2: không cải tiến nào có gain ổn định khi so đúng cặp (`+topk` so với `topk`). `more_steps` làm điểm test tốt nhất trong lúc train cao hơn (21/32 bộ, p = 0.027), nhưng phần lợi này mất ở khâu chọn epoch theo tập val nhỏ.
+
+**Vòng 3 (mặc định của `run_improve.sh`): sửa target leakage khi encode feature categorical.** Code của tác giả (`ExcelFormer/run_default_config_excel.py`, dòng 103–109) fit `CatBoostEncoder` trên train rồi gọi `transform` cho cả tập train **không truyền `y`**. Khi đó mỗi category được thay bằng trung bình nhãn trên toàn bộ train, **gồm cả nhãn của chính dòng đó**: model được train trên feature có chứa một phần đáp án, còn val/test thì không. Đây là hiện tượng "target leakage / prediction shift" mà CatBoost (Prokhorenkova et al., NeurIPS 2018) được thiết kế để tránh. `TargetEncoder` của sklearn cũng dùng cross-fitting trong `fit_transform` vì lý do này.
+
+| config | thay đổi |
+|---|---|
+| `cat_oof` | Mỗi dòng train được encode bằng `CatBoostEncoder` fit trên 4 fold còn lại (5-fold cross-fitting, chia fold cố định). Val/test encode y hệt như cũ. Công thức encode, kiến trúc và quá trình train giữ nguyên. Chỉ chạy trên 22/32 bộ small có feature categorical; các bộ còn lại không thay đổi |
+| `cat_oof+topk` | Cùng các run, báo cáo bằng top-5 ensemble |
+
+Chi phí: không đáng kể (chỉ encode 5 lần lúc nạp dữ liệu).
+
 Tất cả đều không dùng các tuỳ chọn này nếu không bật: `train.py` khi chạy bình thường cho kết quả y hệt trước. Các thay đổi trong `train.py`:
 - vòng lặp train được tách thành `fit()`;
 - thêm mix type `feat_hid_mix`;

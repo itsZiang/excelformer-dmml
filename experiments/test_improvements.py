@@ -147,6 +147,44 @@ def test_hidden_mix_forward_matches_authors_hid_mix() -> None:
     assert not model.tokenizer._forward_hooks  # the hook is removed
 
 
+def test_categorical_encoding_without_leakage() -> None:
+    import data_utils
+    from category_encoders import CatBoostEncoder
+    rng = np.random.default_rng(0)
+    X_cat = {split: rng.integers(0, 4, size=(n, 2)).astype(str).astype(object)
+             for split, n in [("train", 40), ("val", 10), ("test", 10)]}
+    y = rng.integers(0, 2, size=40).astype(float)
+    # "catboost" is the authors' code: fit on train, transform every split without y
+    authors = CatBoostEncoder(cols=[0, 1], return_df=False).fit(X_cat["train"], y)
+    ours = data_utils.encode_categorical(X_cat, y, classification=True, encoding="catboost")
+    for split in X_cat:
+        assert np.allclose(ours[split], authors.transform(X_cat[split]))
+    oof = data_utils.encode_categorical(X_cat, y, classification=True, encoding="catboost_oof")
+    assert np.allclose(oof["val"], ours["val"]) and np.allclose(oof["test"], ours["test"])  # unchanged
+    assert not np.allclose(oof["train"], ours["train"])
+    # leakage: flipping the label of training row 0 changes its own encoding with "catboost" only
+    y_flipped = y.copy()
+    y_flipped[0] = 1 - y_flipped[0]
+    leaky = data_utils.encode_categorical(X_cat, y_flipped, classification=True, encoding="catboost")
+    assert not np.allclose(leaky["train"][0], ours["train"][0])
+    # (same folds as long as the class counts allow it; compare row 0 only if its fold is unchanged)
+    clean = data_utils.encode_categorical(X_cat, y_flipped, classification=False, encoding="catboost_oof")
+    clean_ref = data_utils.encode_categorical(X_cat, y, classification=False, encoding="catboost_oof")
+    assert np.allclose(clean["train"][0], clean_ref["train"][0])  # KFold: folds do not depend on y
+
+
+def test_cat_oof_runs_only_with_categorical_features() -> None:
+    import data_utils
+    import improve
+    names = [n for n in config.GROUPS["small"] if improve.runs_on("cat_oof", "small", n)]
+    assert len(names) == sum(bool(data_utils.read_info("small", n).get("n_cat_features"))
+                             for n in config.GROUPS["small"]) == 22
+    data = data_utils.load_dataset("small", "Store Data Performance")
+    data_oof = data_utils.load_dataset("small", "Store Data Performance", cat_encoding="catboost_oof")
+    assert data.X["train"].shape == data_oof.X["train"].shape
+    assert torch.equal(data.y["train"], data_oof.y["train"])
+
+
 if __name__ == "__main__":
     tests = [value for name, value in dict(globals()).items() if name.startswith("test_")]
     for test in tests:
