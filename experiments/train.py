@@ -77,7 +77,8 @@ def build_optimizer(model: torch.nn.Module, lr: float) -> torch.optim.Optimizer:
 
 def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, mix_type: str,
         beta: float, max_epochs: int, patience: int, ema_decay: float = 0.0, topk: int = 0,
-        c_mixup_bandwidth: float = 0.0, weight_soup: int = 0, hl_gauss_bins: int = 0) -> dict[str, Any]:
+        c_mixup_bandwidth: float = 0.0, weight_soup: int = 0, hl_gauss_bins: int = 0,
+        sam_rho: float = 0.0) -> dict[str, Any]:
     """Train the model on data["train"] with early stopping on validation (the authors' loop).
 
     Returns the training part of a result record: test score at the best validation epoch, best
@@ -89,7 +90,10 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
       c_mixup_bandwidth > 0: on regression, Hid-Mix partners are drawn by C-Mixup (label distance);
       weight_soup > 0: also the scores of the uniform and greedy weight soups of the weight_soup best
       validation epochs (training itself is unchanged);
-      hl_gauss_bins > 0: on regression, HL-Gauss loss (the model must output hl_gauss_bins logits).
+      hl_gauss_bins > 0: on regression, HL-Gauss loss (the model must output hl_gauss_bins logits);
+      sam_rho > 0: sharpness-aware minimization (Foret et al., ICLR 2021) around AdamW.
+    Always recorded: the validation loss of every epoch, and the test score at the epoch with the
+    lowest validation loss (selection by loss instead of by metric; training is unchanged).
     """
     X_train, y_train = data.X["train"].to(DEVICE), data.y["train"].to(DEVICE)
     X_eval = torch.cat([data.X["val"], data.X["test"]]).to(DEVICE)  # val and test in one pass
@@ -120,7 +124,19 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
         return (data_utils.score(data, "val", prediction[:n_val]),
                 data_utils.score(data, "test", prediction[n_val:]), prediction)
 
+    y_val = data.y["val"]
+
+    def validation_loss(val_prediction: np.ndarray) -> float:
+        """Training loss of the task on the validation set (standardized targets for regression)."""
+        out = torch.from_numpy(val_prediction).double()
+        if is_regression:
+            return float(F.mse_loss(out, y_val.double()))
+        if data.dataset.is_multiclass:
+            return float(F.cross_entropy(out, y_val.long()))
+        return float(F.binary_cross_entropy_with_logits(out, y_val.double()))
+
     best_val, test_at_best_val, best_test = -np.inf, -np.inf, -np.inf
+    best_val_loss, test_at_best_val_loss, best_epoch_val_loss = np.inf, -np.inf, 0
     best_epoch, no_improvement, history = 0, 0, []
     start_time = time.time()
     for epoch in range(1, max_epochs + 1):
@@ -137,29 +153,41 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
             ids = permutation[i:i + batch_size]
             x, y = X_train[ids], y_train[ids]
             optimizer.zero_grad(set_to_none=True)
-            if mix_type == "none":
-                loss = hl.loss(model(x, None), y) if hl is not None else loss_fn(model(x, None), y)
+
+            def batch_loss() -> torch.Tensor:
+                if mix_type == "none":
+                    loss = hl.loss(model(x, None), y) if hl is not None else loss_fn(model(x, None), y)
+                else:
+                    batch_mix = mix_type
+                    if mix_type == "feat_hid_mix":  # improvement 2: one of the two per batch
+                        batch_mix = "feat_mix" if random.random() < 0.5 else "hidden_mix"
+                    if c_mixup_bandwidth > 0 and is_regression and batch_mix == "hidden_mix":  # improvement 7
+                        prediction, masks, shuffled = improvements.hidden_mix_forward(
+                            model, x, beta, improvements.c_mixup_partners(y, c_mixup_bandwidth))
+                    else:
+                        prediction, masks, shuffled = model(x, None, mixup=True, beta=beta, mtype=batch_mix)
+                    # Feat-Mix: lambda = MI-weighted share of features kept; Hid-Mix / naive: the mix rate.
+                    lam = (mi_weights * masks).sum(1) if batch_mix == "feat_mix" else masks
+                    y_shuffled = y[torch.as_tensor(shuffled, device=DEVICE)]
+                    if hl is not None:  # improvement 10: mix the two target distributions
+                        loss = hl.loss(prediction, y, lam, y_shuffled)
+                    elif is_regression:
+                        loss = loss_fn(prediction, lam * y + (1 - lam) * y_shuffled)
+                    else:
+                        loss = (lam * loss_fn(prediction, y, reduction="none")
+                                + (1 - lam) * loss_fn(prediction, y_shuffled, reduction="none")).mean()
+                return loss
+
+            if sam_rho > 0:  # improvement 11: SAM, both passes on the same mix and dropout draws
+                rng = improvements.get_rng_state()
+                loss = batch_loss()
+                loss.backward()
+                improvements.sam_step(model, optimizer, sam_rho,
+                                      lambda: (improvements.set_rng_state(rng), batch_loss())[1])
             else:
-                batch_mix = mix_type
-                if mix_type == "feat_hid_mix":  # improvement 2: one of the two per batch
-                    batch_mix = "feat_mix" if random.random() < 0.5 else "hidden_mix"
-                if c_mixup_bandwidth > 0 and is_regression and batch_mix == "hidden_mix":  # improvement 7
-                    prediction, masks, shuffled = improvements.hidden_mix_forward(
-                        model, x, beta, improvements.c_mixup_partners(y, c_mixup_bandwidth))
-                else:
-                    prediction, masks, shuffled = model(x, None, mixup=True, beta=beta, mtype=batch_mix)
-                # Feat-Mix: lambda = MI-weighted share of features kept; Hid-Mix / naive: the mix rate.
-                lam = (mi_weights * masks).sum(1) if batch_mix == "feat_mix" else masks
-                y_shuffled = y[torch.as_tensor(shuffled, device=DEVICE)]
-                if hl is not None:  # improvement 10: mix the two target distributions
-                    loss = hl.loss(prediction, y, lam, y_shuffled)
-                elif is_regression:
-                    loss = loss_fn(prediction, lam * y + (1 - lam) * y_shuffled)
-                else:
-                    loss = (lam * loss_fn(prediction, y, reduction="none")
-                            + (1 - lam) * loss_fn(prediction, y_shuffled, reduction="none")).mean()
-            loss.backward()
-            optimizer.step()
+                loss = batch_loss()
+                loss.backward()
+                optimizer.step()
             loss_sum += loss.detach()
             n_batches += 1
 
@@ -170,8 +198,12 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
             best_weights.add(val_score, epoch, ema.model if ema is not None else model)
         if best_k is not None:
             best_k.add(val_score, epoch, prediction[:n_val], prediction[n_val:])
+        val_loss = validation_loss(prediction[:n_val]) if hl is None else float("nan")
         history.append({"epoch": epoch, "lr": optimizer.param_groups[0]["lr"],
-                        "loss": float(loss_sum.item() / n_batches), "val": val_score, "test": test_score})
+                        "loss": float(loss_sum.item() / n_batches), "val": val_score, "test": test_score,
+                        "val_loss": val_loss})
+        if val_loss < best_val_loss:  # improvement 12: selection by validation loss (recorded only)
+            best_val_loss, test_at_best_val_loss, best_epoch_val_loss = val_loss, test_score, epoch
         if val_score > best_val:
             best_val, test_at_best_val, best_epoch, no_improvement = val_score, test_score, epoch, 0
         else:
@@ -188,6 +220,10 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
         "best_validation_score": best_val,
         "best_epoch": best_epoch,
         "best_test_score_during_training": best_test,
+        "test_score_at_best_val_loss": test_at_best_val_loss,
+        "best_val_loss": best_val_loss,
+        "best_epoch_val_loss": best_epoch_val_loss,
+        "sam_rho": sam_rho,
         **(best_k.scores(data) if best_k is not None else {}),
         **soups,
         "epochs": len(history), "seconds": time.time() - start_time,

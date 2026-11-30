@@ -284,6 +284,63 @@ def test_hl_gauss_in_fit() -> None:
     assert np.isfinite(result["test_score_topk_ensemble"])
 
 
+def test_sam_step() -> None:
+    torch.manual_seed(0)
+    model = torch.nn.Linear(3, 1)
+    x, y = torch.randn(8, 3), torch.randn(8)
+    loss_of = lambda: ((model(x).squeeze(1) - y) ** 2).mean()  # noqa: E731
+    w0 = [p.detach().clone() for p in model.parameters()]
+    rho, lr = 0.1, 0.5
+    # by hand: gradient at w + rho * g / ||g||, applied from w
+    loss_of().backward()
+    g = [p.grad.clone() for p in model.parameters()]
+    norm = torch.sqrt(sum((gi ** 2).sum() for gi in g))
+    with torch.no_grad():
+        for p, gi in zip(model.parameters(), g):
+            p.add_(rho * gi / norm)
+    model.zero_grad()
+    loss_of().backward()
+    g_sam = [p.grad.clone() for p in model.parameters()]
+    expected = [w - lr * gs for w, gs in zip(w0, g_sam)]
+    # with sam_step and plain SGD
+    with torch.no_grad():
+        for p, w in zip(model.parameters(), w0):
+            p.copy_(w)
+    optimizer = torch.optim.SGD(model.parameters(), lr=lr)
+    optimizer.zero_grad()
+    loss_of().backward()
+    improvements.sam_step(model, optimizer, rho, loss_of)
+    assert all(torch.allclose(p, e, atol=1e-6) for p, e in zip(model.parameters(), expected))
+
+
+def test_sam_and_val_loss_in_fit() -> None:
+    import data_utils
+    import train
+    results = {}
+    for name in ["bodyfat", "Real Estate DataSet"]:
+        data = data_utils.load_dataset("small", name)
+        data.X["train"], data.y["train"] = data.X["train"][:48], data.y["train"][:48]
+
+        def run(**kwargs) -> dict:
+            train.seed_everything(0)
+            model = improvements.build_model(data.X["train"].shape[1], data.d_out, **TINY).to(train.DEVICE)
+            return train.fit(model, data, 16, "hidden_mix", 0.5, max_epochs=5, patience=10, **kwargs)
+
+        plain, tiny_sam, sam = run(), run(sam_rho=1e-9), run(sam_rho=0.05)
+        # rho ~ 0: the second pass sees the same Hid-Mix / dropout draws, so SAM = plain training
+        assert all(abs(a["val"] - b["val"]) < 1e-4 for a, b in zip(plain["history"], tiny_sam["history"]))
+        assert [h["val"] for h in sam["history"]] != [h["val"] for h in plain["history"]]
+        assert all(np.isfinite(h["val_loss"]) for h in sam["history"])
+        results[name] = plain
+    reg, clf = results["bodyfat"], results["Real Estate DataSet"]
+    # regression: MSE and RMSE pick the same epoch
+    assert reg["best_epoch_val_loss"] == reg["best_epoch"]
+    assert reg["test_score_at_best_val_loss"] == reg["test_score_at_best_validation"]
+    best = min(range(len(clf["history"])), key=lambda i: clf["history"][i]["val_loss"])
+    assert clf["best_epoch_val_loss"] == best + 1
+    assert clf["test_score_at_best_val_loss"] == clf["history"][best]["test"]
+
+
 if __name__ == "__main__":
     tests = [value for name, value in dict(globals()).items() if name.startswith("test_")]
     for test in tests:

@@ -141,6 +141,19 @@ Kết quả vòng 4: uniform soup tăng điểm ngang top-k (23/7 bộ, p = 0.00
 
 Các hướng khác đã cân nhắc nhưng không thử: periodic/PBLD (cùng họ với periodic và hybrid đã fail), smooth clipping + scaling layer (quantile transform đã giới hạn giá trị feature; scaling layer cần lr riêng), soft-SPA mask (SPA đóng góp rất ít trong ablation), ModernNCA (vướng với Hid-Mix, nhiều lựa chọn thiết kế).
 
+Kết quả vòng 5: `ple` an toàn (bộ tệ nhất −3.5%) và có vài gain lớn trên regression (AAPL +44%, residential_building +33%), nhưng chưa có ý nghĩa thống kê (18/13 bộ, p = 0.14). `hl_gauss` kém hẳn (1/14 bộ): nó học được nhưng chậm hơn nhiều, không hợp với lịch train có rất ít bước trên bộ small.
+
+**Vòng 6 (mặc định của `run_improve.sh`).**
+
+| config | thay đổi |
+|---|---|
+| `sam` | SAM (Foret et al., ICLR 2021; SAMformer, ICML 2024 cho Transformer trên dữ liệu nhỏ): lấy gradient tại `w + ρ·g/‖g‖` (ρ = 0.05, mặc định của SAM) rồi AdamW cập nhật từ `w`. Hai lần forward dùng cùng mẫu Hid-Mix và dropout (khôi phục trạng thái RNG). Train khoảng 2 lần lâu hơn, dự đoán không đổi |
+| `sam+topk` | Cùng các run, báo cáo bằng top-5 ensemble |
+| `rerun` | Chạy lại `original` y hệt trên 17 bộ classification, để có val loss của từng epoch |
+| `val_loss_select` | Cùng các run `rerun`: chọn epoch có **val cross-entropy thấp nhất** thay vì val AUC cao nhất. Train không đổi. Với regression hai cách chọn trùng nhau nên không chạy |
+
+Mọi run giờ đều ghi val loss của từng epoch (`history[].val_loss`) và `test_score_at_best_val_loss`. Khi không bật cải tiến nào, kết quả vẫn trùng khớp tuyệt đối với code trước đó (đã so trực tiếp với commit trước).
+
 Tất cả đều không dùng các tuỳ chọn này nếu không bật: `train.py` khi chạy bình thường cho kết quả y hệt trước. Các thay đổi trong `train.py`:
 - vòng lặp train được tách thành `fit()`;
 - thêm mix type `feat_hid_mix`;

@@ -41,7 +41,7 @@ import train  # noqa: E402
 TOPK = 5  # every run also records the top-k checkpoint ensemble (no extra training)
 BASE = {"mix_type": "hidden_mix", "tokenizer": "glu", "periodic_sigma": 0.1, "ema_decay": 0.0,
         "min_steps": 1, "c_mixup_bandwidth": 0.0, "cat_encoding": "catboost",
-        "weight_soup": 0, "hl_gauss_bins": 0}
+        "weight_soup": 0, "hl_gauss_bins": 0, "sam_rho": 0.0}
 TOPK_SCORE = "test_score_topk_ensemble"
 CONFIGS: dict[str, dict] = {
     # name: training settings, or {"same_runs_as": other config} for a different score of the same runs;
@@ -75,11 +75,17 @@ CONFIGS: dict[str, dict] = {
     "hl_gauss":       {**BASE, "hl_gauss_bins": 51, "tasks": ["regression"]},
     "ple+topk":       {"same_runs_as": "ple", "score": TOPK_SCORE},
     "hl_gauss+topk":  {"same_runs_as": "hl_gauss", "score": TOPK_SCORE},
+    # round 6: SAM; selection by validation loss. Every run records the latter; "rerun" trains exactly
+    # like the original (classification only: for regression both selections pick the same epoch)
+    "sam":            {**BASE, "sam_rho": 0.05},
+    "sam+topk":       {"same_runs_as": "sam", "score": TOPK_SCORE},
+    "rerun":          {**BASE, "tasks": ["binclass", "multiclass"]},
+    "val_loss_select": {"same_runs_as": "rerun", "score": "test_score_at_best_val_loss"},
     # 5 + 6 + 7 + top-k; run it once the single ones are known
     "round2":       {**BASE, "min_steps": 4, "tokenizer": "hybrid", "c_mixup_bandwidth": 0.5,
                      "score": TOPK_SCORE},
 }
-DEFAULT_CONFIGS = ["original", "topk", "ple", "hl_gauss", "ple+topk", "hl_gauss+topk"]
+DEFAULT_CONFIGS = ["original", "topk", "sam", "sam+topk", "rerun", "val_loss_select"]
 DESCRIPTIONS = {
     "original": "ExcelFormer + Hid-Mix, default settings (reference)",
     "periodic": "periodic tokenizer (PLR embeddings, sigma 0.1, 48 frequencies) instead of the GLU tokenizer",
@@ -104,6 +110,10 @@ DESCRIPTIONS = {
     "hl_gauss": "HL-Gauss loss: regression as classification over 51 bins, prediction = expected value",
     "ple+topk": f"ple, scored by the top-{TOPK} ensemble",
     "hl_gauss+topk": f"hl_gauss, scored by the top-{TOPK} ensemble",
+    "sam": "SAM around AdamW (rho 0.05), same Hid-Mix and dropout draws in both passes",
+    "sam+topk": f"sam, scored by the top-{TOPK} ensemble",
+    "rerun": "rerun of the original on the classification datasets (records the validation loss)",
+    "val_loss_select": "test score at the epoch with the lowest validation cross-entropy instead of best AUC",
 }
 REFERENCE = "original"
 
@@ -156,7 +166,8 @@ def improve_run(name: str, group: str, dataset_name: str, seed: int, max_epochs:
                   **train.fit(model, data, batch_size, settings["mix_type"], config.TRAINING["beta"],
                               max_epochs, patience, ema_decay=settings["ema_decay"], topk=TOPK,
                               c_mixup_bandwidth=settings["c_mixup_bandwidth"],
-                              weight_soup=settings["weight_soup"], hl_gauss_bins=hl_bins)}
+                              weight_soup=settings["weight_soup"], hl_gauss_bins=hl_bins,
+                              sam_rho=settings["sam_rho"])}
     except Exception as error:  # saved, so the run is retried next time
         result = {"status": "failed", **head, "error_type": type(error).__name__, "error": str(error)}
     finally:

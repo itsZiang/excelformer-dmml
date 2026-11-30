@@ -37,11 +37,19 @@ Round 5:
    Regressing"): the head outputs 51 logits over bins spanning the training targets; the target is
    a Gaussian (sigma = 0.75 bin width) integrated over the bins; cross-entropy loss; the prediction is
    the expected value. Hid-Mix mixes the two target distributions with lambda, as for classification.
+
+Round 6:
+11. SAM, sharpness-aware minimization (Foret et al., ICLR 2021; for Transformers on small data see
+   SAMformer, Ilbert et al., ICML 2024): the gradient is taken at w + rho * g / ||g|| (rho = 0.05, the
+   SAM default), then AdamW steps from w. Both passes use the same Hid-Mix and dropout draws.
+12. Model selection by validation loss (cross-entropy) instead of validation AUC: recorded in every
+   run (train.fit), so it needs no training of its own. For regression the two choose the same epoch.
 """
 from __future__ import annotations
 
 import copy
 import math
+import random
 
 import numpy as np
 import scipy.special
@@ -343,3 +351,35 @@ class HLGauss:
 
     def predict(self, logits: Tensor) -> Tensor:
         return F.softmax(logits.float(), dim=-1) @ self.centers
+
+
+# --------------------------------------------------------------------------- 11. SAM
+def get_rng_state() -> tuple:
+    return (random.getstate(), torch.get_rng_state(),
+            torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None)
+
+
+def set_rng_state(state: tuple) -> None:
+    random.setstate(state[0])
+    torch.set_rng_state(state[1])
+    if state[2] is not None:
+        torch.cuda.set_rng_state_all(state[2])
+
+
+def sam_step(model: nn.Module, optimizer: torch.optim.Optimizer, rho: float, closure) -> None:
+    """One SAM step. The gradients at w must already be in .grad; closure() recomputes the same loss.
+    Moves to w + e with e = rho * g / ||g||, takes the gradient there, moves back to w, then steps."""
+    params = [p for p in model.parameters() if p.grad is not None]
+    with torch.no_grad():
+        norm = torch.norm(torch.stack([p.grad.norm(2) for p in params]), 2)
+        scale = rho / (norm + 1e-12)
+        perturbations = [p.grad * scale for p in params]
+        for p, e in zip(params, perturbations):
+            p.add_(e)
+    optimizer.zero_grad(set_to_none=True)
+    with torch.enable_grad():
+        closure().backward()
+    with torch.no_grad():
+        for p, e in zip(params, perturbations):
+            p.sub_(e)
+    optimizer.step()
