@@ -235,34 +235,18 @@ def test_end_to_end_scripts_and_summary() -> None:
             "--workers", "1",
         ]
 
-        r1 = subprocess.run(
-            ["bash", str(EXPERIMENTS_DIR / "run_baseline.sh"), *common_args, "--results", str(base_dir)],
-            cwd=str(PROJECT_ROOT), env=env, capture_output=True, text=True, check=False,
-        )
-        assert r1.returncode == 0, f"run_baseline.sh failed:\n{r1.stdout}\n{r1.stderr}"
+        env.update({"RESULTS": str(tmp_path), "K": "4"})
+        command = ["bash", str(EXPERIMENTS_DIR / "run_tabm.sh"), *common_args]
+        r1 = subprocess.run(command, cwd=str(PROJECT_ROOT), env=env, capture_output=True, text=True, check=False)
+        assert r1.returncode == 0, f"run_tabm.sh failed:\n{r1.stdout}\n{r1.stderr}"
+        assert "So sánh ExcelFormer + TabM-mini vs ExcelFormer Baseline" in r1.stdout
+        assert "Kiểm định thống kê" in r1.stdout
+        assert len(list(base_dir.glob("small/*/*/seed_*.json"))) == 8
 
-        r2 = subprocess.run(
-            [
-                "bash", str(EXPERIMENTS_DIR / "run_tabm_mini.sh"),
-                *common_args, "--k", "4",
-                "--baseline-results", str(base_dir), "--results", str(tabm_dir),
-            ],
-            cwd=str(PROJECT_ROOT), env=env, capture_output=True, text=True, check=False,
-        )
-        assert r2.returncode == 0, f"run_tabm_mini.sh failed:\n{r2.stdout}\n{r2.stderr}"
-        assert "So sánh ExcelFormer + TabM-mini vs ExcelFormer Baseline" in r2.stdout
-
-        # Resume check: re-running skips all 8 finished runs
-        r3 = subprocess.run(
-            [
-                "bash", str(EXPERIMENTS_DIR / "run_tabm_mini.sh"),
-                *common_args, "--k", "4",
-                "--baseline-results", str(base_dir), "--results", str(tabm_dir),
-            ],
-            cwd=str(PROJECT_ROOT), env=env, capture_output=True, text=True, check=False,
-        )
-        assert r3.returncode == 0, r3.stderr
-        assert "8 runs already finished, 0 to train" in r3.stdout, r3.stdout
+        # Resume check: re-running skips all 8 finished runs of both steps
+        r2 = subprocess.run(command, cwd=str(PROJECT_ROOT), env=env, capture_output=True, text=True, check=False)
+        assert r2.returncode == 0, r2.stderr
+        assert r2.stdout.count("8 runs already finished, 0 to train") == 2, r2.stdout
 
         json_path = tabm_dir / "summary_vs_baseline.json"
         csv_path = tabm_dir / "summary_vs_baseline.csv"
@@ -280,6 +264,8 @@ def test_end_to_end_scripts_and_summary() -> None:
             assert part["regression"]["n_datasets"] == 1
             assert np.isfinite(ov["mean_rel_gain_pct"])
             assert ov["baseline_rank_mean"] + ov["improved_rank_mean"] == 3.0
+            assert ov["seed_pairs"] == 4 and 0 <= ov["seed_pairs_better"] <= 4
+            assert ov["std_compared"] <= 2
 
         with open(csv_path, encoding="utf-8", newline="") as f:
             csv_rows = list(csv.DictReader(f))

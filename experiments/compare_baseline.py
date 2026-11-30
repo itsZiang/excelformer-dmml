@@ -64,6 +64,32 @@ def _wilcoxon_p(values: list[float]) -> float | None:
         return None
 
 
+def _sign_test_p(wins: int, losses: int) -> float | None:
+    """Two-sided sign test: are wins and losses (ties dropped) equally likely?"""
+    if wins + losses == 0:
+        return None
+    try:
+        from scipy.stats import binomtest
+        return float(binomtest(wins, wins + losses, 0.5).pvalue)
+    except ImportError:
+        return None
+
+
+def _std_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Seed-to-seed stability: on how many datasets the std got smaller, and is that systematic."""
+    pairs = [(r["baseline_std"], r["improved_std"]) for r in rows if r["n_seeds"] > 1]
+    pairs = [(b, i) for b, i in pairs if b > 0 and i > 0]
+    if not pairs:
+        return {"std_smaller": 0, "std_compared": 0, "median_std_change_pct": None, "std_wilcoxon_p": None}
+    log_ratios = [math.log(i / b) for b, i in pairs]
+    return {
+        "std_smaller": sum(1 for b, i in pairs if i < b),
+        "std_compared": len(pairs),
+        "median_std_change_pct": (math.exp(statistics.median(log_ratios)) - 1.0) * 100.0,
+        "std_wilcoxon_p": _wilcoxon_p(log_ratios),
+    }
+
+
 def _subset_stats(rows: list[dict[str, Any]], paper_col: str | None) -> dict[str, Any] | None:
     if not rows:
         return None
@@ -95,6 +121,12 @@ def _subset_stats(rows: list[dict[str, Any]], paper_col: str | None) -> dict[str
         "mean_rel_gain_pct": sum(rel_gains) / n,
         "median_rel_gain_pct": statistics.median(rel_gains),
         "wilcoxon_p": _wilcoxon_p(rel_gains),
+        "sign_test_p": _sign_test_p(wins, losses),
+        "seed_pairs_better": sum(r["seeds_better_n"] for r in rows),
+        "seed_pairs": sum(r["n_seeds"] for r in rows),
+        "worst_rel_gain_pct": min(rel_gains),
+        "best_rel_gain_pct": max(rel_gains),
+        **_std_stats(rows),
         "mean_baseline_score": sum(base_means) / n,
         "mean_improved_score": sum(imp_means) / n,
         "mean_delta_score": sum(deltas) / n,
@@ -216,6 +248,7 @@ def compare_dirs(
                 "delta_score": delta_score,
                 "rel_gain_pct": rel_gain_pct,
                 "seeds_better": f"{seeds_better}/{len(common_seeds)}",
+                "seeds_better_n": seeds_better,
                 "outcome": outcome,
                 "baseline_rank": base_rank,
                 "improved_rank": imp_rank,
@@ -274,6 +307,30 @@ def _fmt_delta(v: float, metric: str) -> str:
     return f"{v:+.4g}" if metric == "neg_rmse" else f"{v:+.4f}"
 
 
+def _verdict(ov: dict[str, Any], alpha: float = 0.05) -> str:
+    """One plain sentence on size and significance of the gain, and on stability."""
+    p, median = ov["wilcoxon_p"], ov["median_rel_gain_pct"]
+    if p is None:
+        score = "chưa đủ dữ liệu để kiểm định."
+    elif p < alpha and median > 0:
+        size = "nhỏ" if median < 1.0 else "rõ"
+        score = f"tốt hơn có ý nghĩa thống kê (p = {_fmt_p(p)} < {alpha}), mức cải thiện điển hình {size} " \
+                f"(median {median:+.2f}%)."
+    elif p < alpha:
+        score = f"**kém hơn** có ý nghĩa thống kê (p = {_fmt_p(p)}, median {median:+.2f}%)."
+    else:
+        score = f"khác biệt **không có ý nghĩa thống kê** (p = {_fmt_p(p)} ≥ {alpha}, median {median:+.2f}%)."
+    sp = ov["std_wilcoxon_p"]
+    if sp is not None and sp < alpha:
+        direction = "ổn định hơn" if ov["median_std_change_pct"] < 0 else "kém ổn định hơn"
+        stability = f" Giữa các seed, TabM-mini {direction} có ý nghĩa (std p = {_fmt_p(sp)})."
+    elif sp is not None:
+        stability = f" Độ ổn định giữa các seed không khác biệt có ý nghĩa (std p = {_fmt_p(sp)})."
+    else:
+        stability = ""
+    return f"Điểm số: {score}{stability}"
+
+
 def to_markdown(summary: dict[str, Any]) -> str:
     lines = [
         f"# So sánh ExcelFormer + TabM-mini vs ExcelFormer Baseline (`{summary['group']}`)",
@@ -289,7 +346,7 @@ def to_markdown(summary: dict[str, Any]) -> str:
     if not matched_any:
         lines += [
             "> **Chưa có cặp kết quả đối chiếu nào với baseline.**",
-            "> Hãy chạy `bash experiments/run_baseline.sh` trước (hoặc kiểm tra `--baseline-results`), "
+            "> Hãy chạy `bash experiments/run_tabm.sh` (bước 1 train ExcelFormer gốc), "
             "sau đó chạy lại `python experiments/compare_baseline.py` để xem bảng so sánh.",
             "",
         ]
@@ -324,8 +381,36 @@ def to_markdown(summary: dict[str, Any]) -> str:
         "",
     ]
 
+    lines += [
+        "## 2. Kiểm định thống kê (mỗi tập dữ liệu là một quan sát)",
+        "",
+        "- **Wilcoxon signed-rank** trên `% cải thiện` của từng tập: TabM-mini có tốt hơn một cách hệ thống không.",
+        "- **Sign test** trên số tập Win/Loss (bỏ tập hoà): ít giả định hơn Wilcoxon.",
+        "- **Std giữa các seed:** số tập có std nhỏ hơn, và Wilcoxon trên `log(std TabM / std gốc)`.",
+        "",
+        "| Mix Type | Win/Loss | Wilcoxon p | Sign test p | Seed-pair tốt hơn | Tệ nhất / Tốt nhất | "
+        "Std nhỏ hơn | Std thay đổi (median) | Std Wilcoxon p |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
     for mix_type, part in summary["mix_types"].items():
-        lines += [f"## 2. Chi tiết cho `{mix_type}`", ""]
+        ov = part["overall"]
+        if ov is None:
+            continue
+        std_change = "-" if ov["median_std_change_pct"] is None else f"{ov['median_std_change_pct']:+.1f}%"
+        lines.append(
+            f"| `{mix_type}` | {ov['wins']}/{ov['losses']} | {_fmt_p(ov['wilcoxon_p'])} | "
+            f"{_fmt_p(ov['sign_test_p'])} | {ov['seed_pairs_better']}/{ov['seed_pairs']} | "
+            f"{ov['worst_rel_gain_pct']:+.2f}% / {ov['best_rel_gain_pct']:+.2f}% | "
+            f"{ov['std_smaller']}/{ov['std_compared']} | {std_change} | {_fmt_p(ov['std_wilcoxon_p'])} |"
+        )
+    lines.append("")
+    for mix_type, part in summary["mix_types"].items():
+        if part["overall"] is not None:
+            lines.append(f"- **`{mix_type}`:** {_verdict(part['overall'])}")
+    lines.append("")
+
+    for mix_type, part in summary["mix_types"].items():
+        lines += [f"## 3. Chi tiết cho `{mix_type}`", ""]
         if part["missing_in_baseline"]:
             lines.append(f"- *Chưa có kết quả baseline cho {len(part['missing_in_baseline'])} tập:* "
                          f"{', '.join(part['missing_in_baseline'][:8])}"

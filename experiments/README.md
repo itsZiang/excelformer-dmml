@@ -95,30 +95,30 @@ Tích hợp cơ chế **Parameter-Efficient Ensembling (`TabM-mini`)** từ bài
   - Lúc train: tối ưu trung bình của `k` loss độc lập (không lấy trung bình dự đoán trước khi tính loss).
   - Lúc evaluate/test: lấy trung bình xác suất (`sigmoid` / `softmax`) cho phân lớp, trung bình giá trị dự đoán cho hồi quy.
 
-### Quy trình chạy 2 bước (32 bộ `small`)
+### Chạy (một lệnh, 32 bộ `small`)
 
-1. **Bước 1 — Chạy ExcelFormer gốc (Baseline):**
-   ```bash
-   bash experiments/run_baseline.sh
-   ```
-   Lưu kết quả vào `experiments/results/baseline/small/...`.
+```bash
+bash experiments/run_tabm.sh
+```
 
-2. **Bước 2 — Chạy ExcelFormer + TabM-mini và tự động tổng hợp so sánh:**
-   ```bash
-   bash experiments/run_tabm_mini.sh
-   ```
-   Lưu kết quả vào `experiments/results/tabm_mini/small/...`, đồng thời tự động đối chiếu với `results/baseline` và xuất:
-   - `experiments/results/tabm_mini/summary_vs_baseline.md` (in trực tiếp ra terminal)
-   - `experiments/results/tabm_mini/summary_vs_baseline.csv`
-   - `experiments/results/tabm_mini/summary_vs_baseline.json`
+Script làm 3 bước liên tiếp với cùng seed và cùng thiết lập (mặc định Hid-Mix, 5 seed):
 
-- **Resume:** cả 2 script đều tự bỏ qua các run đã có `seed_*.json` với `status == "success"` (riêng `train_tabm_mini.py` còn kiểm tra khớp `k` và `adapter_init`).
-- **Chạy thử nhanh hoặc truyền thêm flag:** hai script `.sh` chuyển tiếp mọi tham số dòng lệnh (`"$@"`), ví dụ:
+1. Train ExcelFormer gốc → `experiments/results/baseline/small/hidden_mix/...`
+2. Train ExcelFormer + TabM-mini (`k = 32`) → `experiments/results/tabm_mini/small/hidden_mix/...`
+3. So sánh và kiểm định thống kê → `experiments/results/tabm_mini/summary_vs_baseline.md` (kèm `.csv`, `.json`, và in ra màn hình):
+   - **mức cải thiện:** số tập Win/Tie/Loss, `% cải thiện` trung bình và trung vị (regression tính theo `% giảm RMSE`);
+   - **kiểm định:** Wilcoxon signed-rank trên `% cải thiện` của 32 tập, sign test trên Win/Loss, số cặp cùng seed mà TabM-mini tốt hơn;
+   - **độ ổn định:** số tập có std giữa các seed nhỏ hơn, kèm Wilcoxon trên `log(std TabM / std gốc)`;
+   - một câu kết luận: có ý nghĩa thống kê hay không, và mức cải thiện lớn hay nhỏ.
+
+Tham số (`MIX_TYPES`, `SEEDS`, `K`, `MAX_EPOCHS`, `PATIENCE`, `WORKERS`) nằm ở đầu `run_tabm.sh`.
+
+- **Resume:** bị ngắt thì chạy lại đúng lệnh trên. Run nào đã có `seed_*.json` với `status == "success"` sẽ được bỏ qua (riêng TabM-mini còn phải khớp `k` và `adapter_init`).
+- **Chạy thử nhanh:** flag thêm sau lệnh được truyền cho cả hai bước. Thư mục kết quả và `k` thì đổi bằng biến môi trường:
   ```bash
-  bash experiments/run_baseline.sh --datasets analcatdata_creditscore fruitfly --seeds 42 --max-epochs 3 --results /tmp/base
-  bash experiments/run_tabm_mini.sh --datasets analcatdata_creditscore fruitfly --seeds 42 --max-epochs 3 --k 4 --baseline-results /tmp/base --results /tmp/tabm
+  RESULTS=/tmp/smoke K=4 bash experiments/run_tabm.sh --datasets analcatdata_creditscore fruitfly --seeds 42 --max-epochs 3
   ```
-- **Chỉ xuất lại bảng so sánh (khi đã có kết quả):**
+- **Chỉ xuất lại bảng so sánh:**
   ```bash
-  python experiments/compare_baseline.py --baseline experiments/results/baseline --improved experiments/results/tabm_mini --group small
+  python experiments/compare_baseline.py --baseline experiments/results/baseline --improved experiments/results/tabm_mini --group small --mix-types hidden_mix
   ```
