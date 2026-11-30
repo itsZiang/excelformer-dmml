@@ -80,3 +80,35 @@ Hoặc gọi thẳng `python experiments/train.py` với flag. Một số flag h
   - batch size lúc evaluate lớn hơn.
 
   Mutual information dùng `random_state=0` để các seed và các lần chạy cho cùng một thứ tự feature (tác giả không đặt seed, nhưng cũng cache lại và dùng chung cho mọi seed).
+
+## Cải tiến ExcelFormer (`improve.py`)
+
+So sánh ExcelFormer **gốc** với ExcelFormer **sau cải tiến**, trực tiếp bằng metric (AUC cho binary, RMSE theo đơn vị gốc cho regression), mặc định trên 32 bộ small. Mốc so sánh `original` là ExcelFormer cấu hình mặc định + Hid-Mix: cấu hình tốt nhất của paper khi không tune. Mỗi cải tiến chỉ đổi một chỗ so với mốc (code ở `improvements.py`):
+
+| config | thay đổi |
+|---|---|
+| `periodic` | Tokenizer periodic (PLR embeddings, Gorishniy et al. NeurIPS 2022) thay cho tokenizer GLU: `x_i → ReLU(Linear_i([cos(2πc_i x_i), sin(2πc_i x_i)]))`, 48 tần số `c_i ~ N(0, 0.1)` học được |
+| `feat_hid_mix` | Mỗi batch chọn ngẫu nhiên Feat-Mix hoặc Hid-Mix, thay vì chỉ dùng Hid-Mix |
+| `ema` | Giữ thêm bản EMA của trọng số (decay 0.9, cập nhật mỗi epoch, có warmup). Bản EMA được dùng để đánh giá, chọn epoch và báo cáo |
+| `topk` | Lấy trung bình dự đoán của 5 epoch có validation tốt nhất: trung bình xác suất cho classification, trung bình giá trị cho regression. Không train thêm, dùng lại chính các run của `original` |
+| `combined` | Cả 4 cải tiến cùng lúc. Không chạy mặc định; thêm vào khi đã biết từng cải tiến riêng lẻ có tác dụng hay không |
+
+Tất cả đều không dùng các tuỳ chọn này nếu không bật: `train.py` khi chạy bình thường cho kết quả y hệt trước. Các thay đổi trong `train.py`:
+- vòng lặp train được tách thành `fit()`;
+- thêm mix type `feat_hid_mix`;
+- thêm tham số `ema_decay` và `topk`.
+
+```bash
+python experiments/test_improvements.py       # kiểm tra, vài giây
+bash experiments/run_improve.sh               # sửa CONFIGS / GROUP / SEEDS ở đầu file
+```
+
+- Mỗi run ghi ra `results/improve/<config>/<group>/<dataset>/seed_<seed>.json`. Run nào đã xong thì được bỏ qua.
+- Chạy `python experiments/improve.py --summarize-only` để tạo lại bảng tổng hợp.
+- **Bảng tổng hợp:** `results/improve/summary.md` (kèm `.csv`, `.json`):
+  - **Tổng quan:** với mỗi cải tiến, gồm
+    - số dataset được cải thiện;
+    - mức cải thiện tương đối trung bình và trung vị (%);
+    - số dataset có std giữa các seed nhỏ hơn;
+    - Wilcoxon p (p < 0.05 nghĩa là cải thiện khó có thể do nhiễu).
+  - **Từng dataset:** mean ± std của bản gốc và bản cải tiến, Δ, % thay đổi, số seed tốt hơn.

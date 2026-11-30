@@ -75,7 +75,8 @@ GROUPS = {"small": SMALL_DATASETS, "large": LARGE_DATASETS}
 # --------------------------------------------------------------------------- runs
 SEEDS = [42, 20, 31, 53, 64]           # run_default_config.sh; the paper reports the mean of 5 seeds
 MIX_TYPES = ["feat_mix", "hidden_mix", "none"]  # "O. + F (d)", "O. + H (d)" and no augmentation
-ALL_MIX_TYPES = ["feat_mix", "hidden_mix", "niave_mix", "none"]  # spelling of the authors' code
+ALL_MIX_TYPES = ["feat_mix", "hidden_mix", "niave_mix", "none",  # spelling of the authors' code
+                 "feat_hid_mix"]  # improvement: Feat-Mix or Hid-Mix at random per batch (improvements.py)
 
 # --------------------------------------------------------------------------- preprocessing
 NORMALIZATION = "quantile"       # quantile transform of numerical features (FT-Transformer's lib)

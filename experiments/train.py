@@ -33,6 +33,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import data_utils  # noqa: E402
+import improvements  # noqa: E402
 from bin import ExcelFormer  # noqa: E402  (ExcelFormer/ is put on sys.path by data_utils)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -74,101 +75,133 @@ def build_optimizer(model: torch.nn.Module, lr: float) -> torch.optim.Optimizer:
                              **({"fused": True} if DEVICE.type == "cuda" else {}))
 
 
+def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, mix_type: str,
+        beta: float, max_epochs: int, patience: int, ema_decay: float = 0.0, topk: int = 0) -> dict[str, Any]:
+    """Train the model on data["train"] with early stopping on validation (the authors' loop).
+
+    Returns the training part of a result record: test score at the best validation epoch, best
+    epoch, per-epoch history, ... The model must already be on DEVICE.
+    Options (improvements.py), off by default:
+      mix_type "feat_hid_mix": every batch uses Feat-Mix or Hid-Mix, at random;
+      ema_decay > 0: an EMA of the weights (updated per epoch) is evaluated, selected and reported;
+      topk > 0: also the test score of the average prediction of the topk best validation epochs.
+    """
+    X_train, y_train = data.X["train"].to(DEVICE), data.y["train"].to(DEVICE)
+    X_eval = torch.cat([data.X["val"], data.X["test"]]).to(DEVICE)  # val and test in one pass
+    n_train, n_val = len(X_train), len(data.X["val"])
+    mi_weights = data.mi_weights.to(DEVICE)
+    is_regression = data.dataset.is_regression
+    loss_fn = (F.mse_loss if is_regression else
+               F.cross_entropy if data.dataset.is_multiclass else F.binary_cross_entropy_with_logits)
+
+    lr, warmup = config.TRAINING["lr"], config.TRAINING["warmup_epochs"]
+    optimizer = build_optimizer(model, lr)
+    scheduler = CosineAnnealingLR(optimizer, T_max=max(1, max_epochs - warmup))
+    ema = improvements.WeightEMA(model, ema_decay) if ema_decay > 0 else None
+    best_k = improvements.TopK(topk) if topk > 0 else None
+
+    @torch.inference_mode()
+    def evaluate(eval_model: torch.nn.Module) -> tuple[float, float, np.ndarray]:
+        eval_model.eval()
+        prediction = torch.cat([
+            eval_model(X_eval[i:i + config.EVAL_BATCH_SIZE], None)
+            for i in range(0, len(X_eval), config.EVAL_BATCH_SIZE)
+        ]).float().cpu().numpy()
+        return (data_utils.score(data, "val", prediction[:n_val]),
+                data_utils.score(data, "test", prediction[n_val:]), prediction)
+
+    best_val, test_at_best_val, best_test = -np.inf, -np.inf, -np.inf
+    best_epoch, no_improvement, history = 0, 0, []
+    start_time = time.time()
+    for epoch in range(1, max_epochs + 1):
+        model.train()
+        if epoch <= warmup:  # linear warmup, then one cosine step per epoch
+            for param_group in optimizer.param_groups:
+                param_group["lr"] = lr * epoch / warmup
+        else:
+            scheduler.step()
+
+        permutation = torch.randperm(n_train, device=DEVICE)
+        loss_sum, n_batches = torch.zeros((), device=DEVICE), 0
+        for i in range(0, n_train, batch_size):
+            ids = permutation[i:i + batch_size]
+            x, y = X_train[ids], y_train[ids]
+            optimizer.zero_grad(set_to_none=True)
+            if mix_type == "none":
+                loss = loss_fn(model(x, None), y)
+            else:
+                batch_mix = mix_type
+                if mix_type == "feat_hid_mix":  # improvement 2: one of the two per batch
+                    batch_mix = "feat_mix" if random.random() < 0.5 else "hidden_mix"
+                prediction, masks, shuffled = model(x, None, mixup=True, beta=beta, mtype=batch_mix)
+                # Feat-Mix: lambda = MI-weighted share of features kept; Hid-Mix / naive: the mix rate.
+                lam = (mi_weights * masks).sum(1) if batch_mix == "feat_mix" else masks
+                y_shuffled = y[torch.as_tensor(shuffled, device=DEVICE)]
+                if is_regression:
+                    loss = loss_fn(prediction, lam * y + (1 - lam) * y_shuffled)
+                else:
+                    loss = (lam * loss_fn(prediction, y, reduction="none")
+                            + (1 - lam) * loss_fn(prediction, y_shuffled, reduction="none")).mean()
+            loss.backward()
+            optimizer.step()
+            loss_sum += loss.detach()
+            n_batches += 1
+
+        if ema is not None:
+            ema.update(model)
+        val_score, test_score, prediction = evaluate(ema.model if ema is not None else model)
+        if best_k is not None:
+            best_k.add(val_score, epoch, prediction[:n_val], prediction[n_val:])
+        history.append({"epoch": epoch, "lr": optimizer.param_groups[0]["lr"],
+                        "loss": float(loss_sum.item() / n_batches), "val": val_score, "test": test_score})
+        if val_score > best_val:
+            best_val, test_at_best_val, best_epoch, no_improvement = val_score, test_score, epoch, 0
+        else:
+            no_improvement += 1
+        best_test = max(best_test, test_score)
+        if no_improvement >= patience:
+            break
+
+    del optimizer, ema
+    return {
+        "metric": data.metric_name, "score_units": "original",
+        "test_score_at_best_validation": test_at_best_val,   # the number the paper reports
+        "best_validation_score": best_val,
+        "best_epoch": best_epoch,
+        "best_test_score_during_training": best_test,
+        **(best_k.scores(data) if best_k is not None else {}),
+        "epochs": len(history), "seconds": time.time() - start_time,
+        "batch_size": batch_size, "beta": beta, "max_epochs": max_epochs, "patience": patience,
+        "ema_decay": ema_decay,
+        "history": history,
+    }
+
+
+def free_memory() -> None:
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 def train_run(group: str, dataset_name: str, seed: int, mix_type: str, beta: float,
               max_epochs: int, patience: int) -> dict[str, Any]:
     """Train one seed on one dataset, save and return its result."""
-    model = optimizer = None
+    model = None
     try:
         seed_everything(seed)
         data = data_utils.load_dataset(group, dataset_name)
-        X_train, y_train = data.X["train"].to(DEVICE), data.y["train"].to(DEVICE)
-        X_eval = torch.cat([data.X["val"], data.X["test"]]).to(DEVICE)  # val and test in one pass
-        n_train, n_val = len(X_train), len(data.X["val"])
-        mi_weights = data.mi_weights.to(DEVICE)
         batch_size = config.batch_size(dataset_name, data.n_features_for_batch)
-        is_regression = data.dataset.is_regression
-        loss_fn = (F.mse_loss if is_regression else
-                   F.cross_entropy if data.dataset.is_multiclass else F.binary_cross_entropy_with_logits)
-
-        model = build_model(X_train.shape[1], data.d_out).to(DEVICE)
-        lr, warmup = config.TRAINING["lr"], config.TRAINING["warmup_epochs"]
-        optimizer = build_optimizer(model, lr)
-        scheduler = CosineAnnealingLR(optimizer, T_max=max(1, max_epochs - warmup))
-
-        @torch.inference_mode()
-        def evaluate() -> tuple[float, float]:
-            model.eval()
-            prediction = torch.cat([
-                model(X_eval[i:i + config.EVAL_BATCH_SIZE], None)
-                for i in range(0, len(X_eval), config.EVAL_BATCH_SIZE)
-            ]).float().cpu().numpy()
-            return (data_utils.score(data, "val", prediction[:n_val]),
-                    data_utils.score(data, "test", prediction[n_val:]))
-
-        best_val, test_at_best_val, best_test = -np.inf, -np.inf, -np.inf
-        best_epoch, no_improvement, history = 0, 0, []
-        start_time = time.time()
-        for epoch in range(1, max_epochs + 1):
-            model.train()
-            if epoch <= warmup:  # linear warmup, then one cosine step per epoch
-                for param_group in optimizer.param_groups:
-                    param_group["lr"] = lr * epoch / warmup
-            else:
-                scheduler.step()
-
-            permutation = torch.randperm(n_train, device=DEVICE)
-            loss_sum, n_batches = torch.zeros((), device=DEVICE), 0
-            for i in range(0, n_train, batch_size):
-                ids = permutation[i:i + batch_size]
-                x, y = X_train[ids], y_train[ids]
-                optimizer.zero_grad(set_to_none=True)
-                if mix_type == "none":
-                    loss = loss_fn(model(x, None), y)
-                else:
-                    prediction, masks, shuffled = model(x, None, mixup=True, beta=beta, mtype=mix_type)
-                    # Feat-Mix: lambda = MI-weighted share of features kept; Hid-Mix / naive: the mix rate.
-                    lam = (mi_weights * masks).sum(1) if mix_type == "feat_mix" else masks
-                    y_shuffled = y[torch.as_tensor(shuffled, device=DEVICE)]
-                    if is_regression:
-                        loss = loss_fn(prediction, lam * y + (1 - lam) * y_shuffled)
-                    else:
-                        loss = (lam * loss_fn(prediction, y, reduction="none")
-                                + (1 - lam) * loss_fn(prediction, y_shuffled, reduction="none")).mean()
-                loss.backward()
-                optimizer.step()
-                loss_sum += loss.detach()
-                n_batches += 1
-
-            val_score, test_score = evaluate()
-            history.append({"epoch": epoch, "lr": optimizer.param_groups[0]["lr"],
-                            "loss": float(loss_sum.item() / n_batches), "val": val_score, "test": test_score})
-            if val_score > best_val:
-                best_val, test_at_best_val, best_epoch, no_improvement = val_score, test_score, epoch, 0
-            else:
-                no_improvement += 1
-            best_test = max(best_test, test_score)
-            if no_improvement >= patience:
-                break
-
+        model = build_model(data.X["train"].shape[1], data.d_out).to(DEVICE)
         result = {
             "status": "success", "group": group, "dataset": dataset_name, "seed": seed, "mix_type": mix_type,
-            "metric": data.metric_name, "score_units": "original",
-            "test_score_at_best_validation": test_at_best_val,   # the number the paper reports
-            "best_validation_score": best_val,
-            "best_epoch": best_epoch,
-            "best_test_score_during_training": best_test,
-            "epochs": len(history), "seconds": time.time() - start_time,
-            "batch_size": batch_size, "beta": beta, "max_epochs": max_epochs, "patience": patience,
-            "history": history,
+            **fit(model, data, batch_size, mix_type, beta, max_epochs, patience),
         }
     except Exception as error:  # saved, so the run is retried next time
         result = {"status": "failed", "group": group, "dataset": dataset_name, "seed": seed,
                   "mix_type": mix_type, "error_type": type(error).__name__, "error": str(error)}
     finally:
-        del model, optimizer
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        del model
+        free_memory()
 
     path = result_path(group, mix_type, dataset_name, seed)
     path.parent.mkdir(parents=True, exist_ok=True)

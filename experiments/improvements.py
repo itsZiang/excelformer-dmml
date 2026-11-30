@@ -1,0 +1,121 @@
+"""Small improvements of ExcelFormer, each one switchable (see improve.py for the comparison).
+
+1. Periodic tokenizer ("PLR" embeddings, Gorishniy et al., NeurIPS 2022, "On Embeddings for
+   Numerical Features in Tabular Deep Learning"): x_i -> ReLU(Linear_i([cos(2*pi*c_i*x_i),
+   sin(2*pi*c_i*x_i)])) with learnable frequencies c_i ~ N(0, sigma). Replaces the GLU tokenizer.
+2. Feat-Mix + Hid-Mix: every batch uses one of the two, at random (train.py, mix type "feat_hid_mix").
+3. EMA of the weights: after every epoch, theta_ema = decay * theta_ema + (1 - decay) * theta (decay
+   warmed up at the start). The EMA model is evaluated, picks the best epoch and is reported.
+4. Top-k checkpoint ensemble: the predictions of the k epochs with the best validation score are
+   averaged (probabilities for classification, values for regression). Costs no extra training.
+"""
+from __future__ import annotations
+
+import copy
+import math
+
+import numpy as np
+import scipy.special
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch import Tensor
+
+import config
+import data_utils  # noqa: F401  (puts ExcelFormer/ on sys.path)
+from bin import ExcelFormer  # noqa: E402
+
+TOKENIZERS = ("glu", "periodic")
+
+
+# --------------------------------------------------------------------------- 1. periodic tokenizer
+class PeriodicTokenizer(nn.Module):
+    """Per feature i: v = [cos(2 pi c_i x_i), sin(2 pi c_i x_i)] (c_i: n_frequencies learnable
+    frequencies), token = ReLU(v W_i + b_i) with W_i: (2 * n_frequencies, d_token)."""
+
+    def __init__(self, n_features: int, d_token: int, n_frequencies: int = 48, sigma: float = 0.1) -> None:
+        super().__init__()
+        self.frequencies = nn.Parameter(torch.randn(n_features, n_frequencies) * sigma)
+        self.weight = nn.Parameter(torch.empty(n_features, 2 * n_frequencies, d_token))
+        self.bias = nn.Parameter(torch.empty(n_features, d_token))
+        bound = 1 / math.sqrt(2 * n_frequencies)  # nn.Linear's default initialization, per feature
+        nn.init.uniform_(self.weight, -bound, bound)
+        nn.init.uniform_(self.bias, -bound, bound)
+
+    @property
+    def n_tokens(self) -> int:
+        return len(self.weight)
+
+    def forward(self, x_num: Tensor) -> Tensor:
+        v = 2 * math.pi * self.frequencies[None] * x_num[:, :, None]       # b f k
+        v = torch.cat([torch.cos(v), torch.sin(v)], dim=-1)                 # b f 2k
+        return F.relu(torch.einsum("bfk,fkd->bfd", v, self.weight) + self.bias[None])  # b f d
+
+
+def build_model(n_features: int, d_out: int, tokenizer: str = "glu", periodic_sigma: float = 0.1,
+                periodic_frequencies: int = 48, **overrides) -> ExcelFormer:
+    """The authors' ExcelFormer with the default settings; tokenizer 'periodic' swaps the tokenizer."""
+    if tokenizer not in TOKENIZERS:
+        raise ValueError(f"tokenizer must be one of {TOKENIZERS}, got {tokenizer!r}")
+    model = ExcelFormer(d_numerical=n_features, d_out=d_out, categories=None, **{**config.MODEL, **overrides})
+    if tokenizer == "periodic":
+        model.tokenizer = PeriodicTokenizer(n_features, model.head.in_features, periodic_frequencies,
+                                            periodic_sigma)
+    return model
+
+
+# --------------------------------------------------------------------------- 3. EMA of the weights
+class WeightEMA:
+    """Exponential moving average of a model's parameters, updated once per epoch.
+    The decay warms up as min(decay, (1 + t) / (10 + t)) (t = number of updates so far, as in
+    TensorFlow's ExponentialMovingAverage), so the average does not lag behind the initial weights."""
+
+    def __init__(self, model: nn.Module, decay: float) -> None:
+        self.decay = decay
+        self.n_updates = 0
+        self.model = copy.deepcopy(model)
+        for p in self.model.parameters():
+            p.requires_grad_(False)
+
+    @torch.no_grad()
+    def update(self, model: nn.Module) -> None:
+        decay = min(self.decay, (1 + self.n_updates) / (10 + self.n_updates))
+        self.n_updates += 1
+        for p_ema, p in zip(self.model.parameters(), model.parameters()):
+            p_ema.mul_(decay).add_(p.detach(), alpha=1 - decay)
+
+
+# --------------------------------------------------------------------------- 4. top-k ensemble
+def ensemble_predictions(predictions: list[np.ndarray], task: str) -> np.ndarray:
+    """Average several raw model outputs (logits for classification) into one raw output that
+    data_utils.score understands: classification averages probabilities, regression values."""
+    stacked = np.stack([p.astype(np.float64) for p in predictions])
+    if task == "binclass":
+        probability = scipy.special.expit(stacked).mean(0)
+        return scipy.special.logit(np.clip(probability, 1e-12, 1 - 1e-12))
+    if task == "multiclass":
+        probability = scipy.special.softmax(stacked, axis=-1).mean(0)
+        return np.log(np.clip(probability, 1e-12, None))
+    return stacked.mean(0)
+
+
+class TopK:
+    """Keeps the val/test predictions of the k epochs with the best validation score."""
+
+    def __init__(self, k: int) -> None:
+        self.k = k
+        self.items: list[tuple[float, int, np.ndarray, np.ndarray]] = []  # (val score, epoch, val, test)
+
+    def add(self, val_score: float, epoch: int, val_prediction: np.ndarray, test_prediction: np.ndarray) -> None:
+        self.items.append((val_score, epoch, val_prediction, test_prediction))
+        self.items.sort(key=lambda item: (-item[0], item[1]))  # best first, earlier epoch on ties
+        del self.items[self.k:]
+
+    def scores(self, data: data_utils.PreparedData) -> dict:
+        task = ("binclass" if data.dataset.is_binclass else
+                "multiclass" if data.dataset.is_multiclass else "regression")
+        val = ensemble_predictions([item[2] for item in self.items], task)
+        test = ensemble_predictions([item[3] for item in self.items], task)
+        return {"topk": self.k, "topk_epochs": [item[1] for item in self.items],
+                "val_score_topk_ensemble": data_utils.score(data, "val", val),
+                "test_score_topk_ensemble": data_utils.score(data, "test", test)}
