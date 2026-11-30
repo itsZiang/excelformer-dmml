@@ -153,6 +153,7 @@ def train_run(group: str, dataset_name: str, seed: int, mix_type: str, beta: flo
         result = {
             "status": "success", "group": group, "dataset": dataset_name, "seed": seed, "mix_type": mix_type,
             "metric": data.metric_name, "score_units": "original",
+            "n_parameters": sum(p.numel() for p in model.parameters()),
             "test_score_at_best_validation": test_at_best_val,   # the number the paper reports
             "best_validation_score": best_val,
             "best_epoch": best_epoch,

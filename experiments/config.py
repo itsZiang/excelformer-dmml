@@ -130,3 +130,11 @@ def batch_size(dataset_name: str, n_features: int) -> int:
 
 
 EVAL_BATCH_SIZE = 4096  # only affects speed, not results
+
+# --------------------------------------------------------------------------- TabM-mini (ICLR 2025)
+TABM_MINI = {
+    "k": 32,                     # default ensemble size in TabM (ICLR 2025, Sec. 5.3)
+    "adapter_init": "normal",    # 'normal' when preceded by feature embeddings (TabM.make)
+}
+BASELINE_RESULTS_SUBDIR = "baseline"
+TABM_MINI_RESULTS_SUBDIR = "tabm_mini"

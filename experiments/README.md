@@ -80,3 +80,45 @@ Hoặc gọi thẳng `python experiments/train.py` với flag. Một số flag h
   - batch size lúc evaluate lớn hơn.
 
   Mutual information dùng `random_state=0` để các seed và các lần chạy cho cùng một thứ tự feature (tác giả không đặt seed, nhưng cũng cache lại và dùng chung cho mọi seed).
+
+---
+
+## Cải tiến: ExcelFormer + TabM-mini (ICLR 2025) trên 32 bộ `small`
+
+Tích hợp cơ chế **Parameter-Efficient Ensembling (`TabM-mini`)** từ bài báo *TabM: Advancing Tabular Deep Learning with Parameter-Efficient Ensembling* (Gorishniy et al., ICLR 2025) vào kiến trúc ExcelFormer gốc:
+
+- **Kiến trúc (`tabm_mini_model.py`):**
+  - Dùng chung GLU Tokenizer và toàn bộ backbone `L` tầng (SPA + IAI + Tanh-GLU).
+  - Thêm 1 adapter nhân theo phần tử (`minimal_ensemble_adapter`, shape `(k, f, d)`, `bias=False`) ngay sau Tokenizer (và sau Mixup), khởi tạo `N(0, 1)` theo từng feature chunk (`k = 32` mặc định theo TabM Sec. 5.3; `normal` khi đứng sau embedding module).
+  - Thay `last_fc` và `head` bằng `k` head độc lập (`LinearEnsemble`).
+- **Huấn luyện & suy luận:**
+  - Lúc train: tối ưu trung bình của `k` loss độc lập (không lấy trung bình dự đoán trước khi tính loss).
+  - Lúc evaluate/test: lấy trung bình xác suất (`sigmoid` / `softmax`) cho phân lớp, trung bình giá trị dự đoán cho hồi quy.
+
+### Quy trình chạy 2 bước (32 bộ `small`)
+
+1. **Bước 1 — Chạy ExcelFormer gốc (Baseline):**
+   ```bash
+   bash experiments/run_baseline.sh
+   ```
+   Lưu kết quả vào `experiments/results/baseline/small/...`.
+
+2. **Bước 2 — Chạy ExcelFormer + TabM-mini và tự động tổng hợp so sánh:**
+   ```bash
+   bash experiments/run_tabm_mini.sh
+   ```
+   Lưu kết quả vào `experiments/results/tabm_mini/small/...`, đồng thời tự động đối chiếu với `results/baseline` và xuất:
+   - `experiments/results/tabm_mini/summary_vs_baseline.md` (in trực tiếp ra terminal)
+   - `experiments/results/tabm_mini/summary_vs_baseline.csv`
+   - `experiments/results/tabm_mini/summary_vs_baseline.json`
+
+- **Resume:** cả 2 script đều tự bỏ qua các run đã có `seed_*.json` với `status == "success"` (riêng `train_tabm_mini.py` còn kiểm tra khớp `k` và `adapter_init`).
+- **Chạy thử nhanh hoặc truyền thêm flag:** hai script `.sh` chuyển tiếp mọi tham số dòng lệnh (`"$@"`), ví dụ:
+  ```bash
+  bash experiments/run_baseline.sh --datasets analcatdata_creditscore fruitfly --seeds 42 --max-epochs 3 --results /tmp/base
+  bash experiments/run_tabm_mini.sh --datasets analcatdata_creditscore fruitfly --seeds 42 --max-epochs 3 --k 4 --baseline-results /tmp/base --results /tmp/tabm
+  ```
+- **Chỉ xuất lại bảng so sánh (khi đã có kết quả):**
+  ```bash
+  python experiments/compare_baseline.py --baseline experiments/results/baseline --improved experiments/results/tabm_mini --group small
+  ```
