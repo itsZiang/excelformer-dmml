@@ -99,7 +99,7 @@ So sánh ExcelFormer **gốc** với ExcelFormer **sau cải tiến**, trực ti
 |---|---|
 | `more_steps` | Giới hạn batch size ở `ceil(n_train / 4)` để mỗi epoch có ít nhất 4 bước gradient (patience 32 epoch khi đó tương ứng ≥128 bước). Các bộ đã đủ bước thì không đổi |
 | `hybrid` | Tokenizer GLU gốc **cộng** một nhánh periodic dùng **chung một** lớp linear cho mọi feature (PLR-lite): thêm khoảng 25k tham số thay vì 1.5M |
-| `c_mixup` | C-Mixup (Yao et al., NeurIPS 2022) cho regression: Hid-Mix chọn mẫu để trộn với xác suất `∝ exp(-(y_i - y_j)² / (2·0.5²))` (nhãn đã chuẩn hoá) thay vì ngẫu nhiên, để nhãn trộn vẫn hợp lý. Chỉ chạy trên 13 bộ regression; classification giữ nguyên |
+| `c_mixup` | C-Mixup (Yao et al., NeurIPS 2022) cho regression: Hid-Mix chọn mẫu để trộn với xác suất `∝ exp(-(y_i - y_j)² / (2·0.5²))` (nhãn đã chuẩn hoá) thay vì ngẫu nhiên, để nhãn trộn vẫn hợp lý. Chỉ chạy trên 15 bộ regression; classification giữ nguyên |
 | `<config>+topk` | Cùng các run của `<config>`, chỉ báo cáo bằng top-5 ensemble (không train thêm) |
 | `round2` | `more_steps` + `hybrid` + `c_mixup` + top-k. Không chạy mặc định |
 
