@@ -134,10 +134,11 @@ EVAL_BATCH_SIZE = 4096  # only affects speed, not results
 # --------------------------------------------------------------------------- ablation (paper Table 4)
 # No data augmentation. Each variant switches the three architectural components on or off:
 #   spa: semi-permeable attention (mask over the MI-sorted features) vs. vanilla self-attention
-#   iai: interaction-attenuated initialization (init_scale for W_q, W_k, W_v and the first FFN layer)
-#        vs. typical Kaiming initialization
-#   glu: tanh-GLU attentive module vs. a vanilla Linear -> ReLU -> Linear FFN
-# See ablation_model.py; "spa_iai_glu" is the full ExcelFormer.
+#   iai: interaction-attenuated initialization (variance x 1e-4, i.e. init_scale 0.01) vs. typical
+#        Kaiming initialization
+#   glu: GLU (tanh-GLU feed-forward, and the GLU embedding tokenizer if ABLATION["linear_tokenizer"])
+#        vs. a vanilla Linear -> ReLU -> Linear FFN (and a linear tokenizer)
+# See ablation_model.py.
 ABLATION_VARIANTS = {
     "baseline":    {"spa": False, "iai": False, "glu": False},
     "spa":         {"spa": True,  "iai": False, "glu": False},
@@ -147,24 +148,17 @@ ABLATION_VARIANTS = {
     "spa_iai_glu": {"spa": True,  "iai": True,  "glu": True},
 }
 ABLATION_DEFAULT_VARIANTS = ["baseline", "iai", "spa", "spa_iai", "spa_iai_glu"]
-# (group, folder name). The 2 large ones plus small ones that are not saturated (AUC < 0.98 in the
-# paper), not tiny (>= 150 training rows) and have >= 5 features, so that SPA has something to mask.
-ABLATION_DATASETS = [
-    ("large", "MagicTelescope"),                   # binary, 10 features
-    ("large", "Ailerons"),                         # regression, 33 features
-    ("small", "Absenteeism at work"),              # binary, 20 features
-    ("small", "Climate Model Simulation Crashes"), # binary, 19
-    ("small", "Parkinson Dataset"),                # binary, 46
-    ("small", "QSAR Bioconcentration classes"),    # binary, 11
-    ("small", "Z-Alizadeh Sani"),                  # binary, 54
-    ("small", "Real Estate DataSet"),              # binary, 13
-    ("small", "Indian-Liver-Patient-Patient"),     # binary, 11
-    ("small", "hungarian"),                        # binary, 13
-    ("small", "boston_corrected"),                 # regression, 19
-    ("small", "cps_85_wages"),                     # regression, 10
-    ("small", "rmftsa_ladata"),                    # regression, 10
-    ("small", "strikes"),                          # regression, 6
-    ("small", "weather_ankara"),                   # regression, 9
-    ("small", "yacht_hydrodynamics"),              # regression, 6
-    ("small", "bodyfat"),                          # regression, 14
-]
+
+# How the components are built.
+#   iai_scope "spa":  as the paper says (Sec. 3.1, "all the parameters in the SPA module"): W_q, W_k,
+#                     W_v and W_out of the attention
+#             "code": as the authors' code does: W_q, W_k, W_v and the first feed-forward layer
+#   linear_tokenizer: without GLU, also replace the GLU embedding tokenizer by a linear one
+#                     (x_i * W_i + b_i, as FT-Transformer without [CLS])
+# {"iai_scope": "code", "linear_tokenizer": False} makes spa_iai_glu the authors' ExcelFormer exactly
+# (the first ablation run, results/ablation).
+ABLATION = {"iai_scope": "spa", "linear_tokenizer": True}
+ABLATION_RESULTS_SUBDIR = "ablation_v2"   # results/<this>/...; the first run is in results/ablation
+
+# (group, folder name): the 2 large datasets and all 32 small ones.
+ABLATION_DATASETS = [("large", "MagicTelescope"), ("large", "Ailerons")] + [("small", n) for n in SMALL_DATASETS]

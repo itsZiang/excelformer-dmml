@@ -40,6 +40,8 @@ import train  # noqa: E402
 from ablation_model import build_ablation_model  # noqa: E402
 
 COMPONENTS = ["spa", "iai", "glu"]
+IAI_SCOPE_TEXT = {"spa": "W_q, W_k, W_v, W_out of the attention (paper)",
+                  "code": "W_q, W_k, W_v and the first feed-forward layer (authors' code)"}
 
 
 ABLATION_DIR: Path | None = (Path(os.environ["EXCELFORMER_ABLATION_DIR"])  # --ablation-dir
@@ -47,7 +49,12 @@ ABLATION_DIR: Path | None = (Path(os.environ["EXCELFORMER_ABLATION_DIR"])  # --a
 
 
 def ablation_dir() -> Path:
-    return ABLATION_DIR or config.RESULTS_DIR / "ablation"
+    return ABLATION_DIR or config.RESULTS_DIR / config.ABLATION_RESULTS_SUBDIR
+
+
+def settings_of(record: dict) -> dict:
+    """How the components were built; runs from before these settings existed used the authors' code."""
+    return {"iai_scope": record.get("iai_scope", "code"), "linear_tokenizer": record.get("linear_tokenizer", False)}
 
 
 def result_path(group: str, dataset: str, variant: str, seed: int) -> Path:
@@ -60,6 +67,7 @@ def ablation_run(group: str, dataset_name: str, variant: str, seed: int, max_epo
     """Train one variant with one seed on one dataset (no augmentation), save and return its result."""
     model = None
     head = {"group": group, "dataset": dataset_name, "variant": variant, "seed": seed, "mix_type": "none",
+            **config.ABLATION,
             **config.ABLATION_VARIANTS[variant]}
     try:
         train.seed_everything(seed)
@@ -101,7 +109,8 @@ def pending_runs(datasets: list[tuple[str, str]], variants: list[str], seeds: li
             for seed in seeds:
                 record = read_record(result_path(group, name, variant, seed))
                 if (record and record.get("status") == "success"
-                        and record.get("max_train_rows") == max_train_rows):
+                        and record.get("max_train_rows") == max_train_rows
+                        and settings_of(record) == config.ABLATION):
                     done += 1
                 else:
                     jobs.append((group, name, variant, seed))
@@ -185,7 +194,7 @@ def _dataset_table(group: str, name: str, variants: list[str]) -> dict | None:
     for variant in variants:
         for path in sorted((ablation_dir() / group / name / variant).glob("seed_*.json")):
             record = read_record(path)
-            if record and record.get("status") == "success":
+            if record and record.get("status") == "success" and settings_of(record) == config.ABLATION:
                 metric = record["metric"]
                 runs.setdefault(variant, {})[int(record["seed"])] = record
     if not runs:
@@ -256,7 +265,12 @@ def summarize(datasets: list[tuple[str, str]], variants: list[str]) -> dict:
     """Per-dataset tables, average rank of the variants across datasets (paper Table 4) and tests."""
     order = [v for v in config.ABLATION_VARIANTS if v in variants]
     tables = [t for t in (_dataset_table(g, n, order) for g, n in datasets) if t]
-    summary: dict = {"variants": order, "datasets": tables, "ranking": {}}
+    return rank_tables(tables, order)
+
+
+def rank_tables(tables: list[dict], order: list[str]) -> dict:
+    """Average rank and tests from per-dataset tables (as in summary.json["datasets"])."""
+    summary: dict = {"variants": order, "settings": dict(config.ABLATION), "datasets": tables, "ranking": {}}
     complete = [t for t in tables if {row["variant"] for row in t["rows"]} == set(order)]
     summary["datasets_in_ranking"] = [t["dataset"] for t in complete]
     summary["datasets_missing_variants"] = [t["dataset"] for t in tables if t not in complete]
@@ -300,7 +314,9 @@ def to_markdown(summary: dict) -> str:
     lines = ["# Ablation (paper Table 4): SPA / IAI / GLU, no data augmentation", "",
              "**test** = test score at the epoch with the best validation score (what the paper reports, the "
              "main result). **val** = best validation score, for reference only (optimistic: it is the maximum "
-             "over epochs on the set that picks the epoch). Mean ± std (sample std) over seeds.", ""]
+             "over epochs on the set that picks the epoch). Mean ± std (sample std) over seeds.", "",
+             f"Settings: IAI on {IAI_SCOPE_TEXT[summary['settings']['iai_scope']]}; without GLU the tokenizer is "
+             f"{'linear (x·W + b)' if summary['settings']['linear_tokenizer'] else 'still the GLU embedding'}.", ""]
     for key, title in [("test", "test"), ("val", "val, reference only")]:
         ranking = summary["ranking"].get(key)
         if not ranking or "all" not in ranking:

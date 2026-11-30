@@ -83,22 +83,29 @@ Hoặc gọi thẳng `python experiments/train.py` với flag. Một số flag h
 
 ## Ablation SPA / IAI / GLU (Table 4 của paper)
 
-Giống Table 4, phần này **không dùng data augmentation**. Rank trong Table 4 là rank **giữa các biến thể ablation với nhau** (1 = tốt nhất), lấy trung bình qua các dataset. Vì vậy chỉ cần chạy các biến thể là tính được, không cần chạy các phương pháp khác. Dataset nằm trong `config.ABLATION_DATASETS`:
+Giống Table 4, phần này **không dùng data augmentation**. Rank trong Table 4 là rank **giữa các biến thể ablation với nhau** (1 = tốt nhất), lấy trung bình qua các dataset. Vì vậy chỉ cần chạy các biến thể là tính được, không cần chạy các phương pháp khác.
 
-- 2 bộ large: `MagicTelescope` (binary), `Ailerons` (regression).
-- 15 bộ small: 8 binary, 7 regression. Đây là các bộ chưa bão hoà điểm (AUC < 0.98 trong paper), có ít nhất 150 dòng train và ít nhất 5 feature.
-
-Metric: AUC cho binary (cao hơn là tốt), RMSE theo đơn vị gốc cho regression (thấp hơn là tốt).
+Dataset nằm trong `config.ABLATION_DATASETS`: 2 bộ large (`MagicTelescope`, `Ailerons`) và cả 32 bộ small. Metric: AUC cho binary (cao hơn là tốt), RMSE theo đơn vị gốc cho regression (thấp hơn là tốt).
 
 **Baseline** theo paper (Sec. 6.4): ExcelFormer với self-attention thường, khởi tạo Kaiming bình thường, FFN dạng MLP thường. Mỗi thành phần được bật/tắt như sau (code ở `ablation_model.py`):
 
 | Thành phần | Bật (ExcelFormer) | Tắt (baseline) |
 |---|---|---|
 | **SPA** | mask causal trên các feature đã sắp theo MI: feature *i* chỉ nhìn feature *j ≤ i* | self-attention đầy đủ, không mask |
-| **IAI** | khởi tạo `W_q, W_k, W_v` và lớp linear đầu của khối FFN/GLU với scale 0.01, giống code tác giả | Kaiming uniform chuẩn, scale 1 (mặc định của `nn.Linear`) |
-| **GLU** | `Linear(d,2d)` rồi tanh-GLU | `Linear(d,d)` → ReLU → `Linear(d,d)`: cùng số trọng số 2d² |
+| **IAI** | variance × 1e-4 (scale 0.01) cho **mọi trọng số của SPA**: `W_q, W_k, W_v, W_out` (paper Sec. 3.1) | Kaiming uniform chuẩn, scale 1 |
+| **GLU** | FFN tanh-GLU `Linear(d,2d)` + tokenizer GLU embedding | FFN `Linear(d,d)` → ReLU → `Linear(d,d)` (cùng số trọng số 2d²) + tokenizer tuyến tính `x_i·W_i + b_i` |
 
-Phần còn lại giống nhau ở mọi biến thể: tokenizer GLU, head, tiền xử lý, optimizer, lịch lr, patience, batch size. Biến thể `spa_iai_glu` chính là ExcelFormer gốc, trùng từng tham số (đã có test kiểm tra).
+Phần còn lại giống nhau ở mọi biến thể: head, tiền xử lý, optimizer, lịch lr, patience, batch size.
+
+Hai tuỳ chọn trong `config.ABLATION` quyết định cách dựng các thành phần:
+- `iai_scope`:
+  - `"spa"` (mặc định, theo paper): IAI áp dụng cho `W_q, W_k, W_v, W_out` của attention.
+  - `"code"` (theo code của tác giả): IAI áp dụng cho `W_q, W_k, W_v` và lớp linear đầu của FFN.
+- `linear_tokenizer`:
+  - `True` (mặc định): khi tắt GLU thì đổi luôn tokenizer thành tokenizer tuyến tính.
+  - `False`: luôn giữ tokenizer GLU.
+
+Với `{"iai_scope": "code", "linear_tokenizer": False}`, biến thể `spa_iai_glu` chính là ExcelFormer gốc, trùng từng tham số (có test kiểm tra). Đây là cấu hình của lần chạy đầu, kết quả nằm ở `results/ablation`. Cấu hình hiện tại ghi vào `results/ablation_v2` (`config.ABLATION_RESULTS_SUBDIR`). Mỗi run lưu kèm cấu hình của nó; resume và bảng tổng hợp chỉ dùng những run có cùng cấu hình với `config.ABLATION`.
 
 Các biến thể (`config.ABLATION_VARIANTS`): `baseline`, `iai`, `spa`, `spa_iai`, `spa_iai_glu` (mặc định), và thêm `glu` (baseline + GLU, dòng thứ 5 của Table 4).
 
@@ -113,7 +120,7 @@ Các biến thể (`config.ABLATION_VARIANTS`): `baseline`, `iai`, `spa`, `spa_i
 cd <thư mục chứa ExcelFormer/ và experiments/>
 pip install -q category_encoders tomli tomli_w
 python experiments/test_ablation.py           # kiểm tra model, vài giây
-bash experiments/run_ablation.sh              # mặc định GROUP="small"; sửa GROUP / VARIANTS / SEEDS ở đầu file
+bash experiments/run_ablation.sh              # mặc định GROUP="all"; sửa GROUP / VARIANTS / SEEDS ở đầu file
 ```
 
 Hoặc gọi thẳng `python experiments/ablation.py` với các flag:
@@ -127,12 +134,12 @@ Hoặc gọi thẳng `python experiments/ablation.py` với các flag:
 
 `--group` chỉ giới hạn những gì được train; bảng tổng hợp luôn dùng mọi dataset đã có kết quả.
 
-- **Resume:** run nào đã có `seed_*.json` thành công thì được bỏ qua. Bị ngắt thì chạy lại đúng lệnh cũ.
-- **Kết quả từng run:** `results/ablation/<group>/<dataset>/<variant>/seed_<seed>.json`.
-- **Gộp kết quả từ nhiều lần chạy:** chép các thư mục `large/` và `small/` vào cùng một chỗ, rồi chạy `python experiments/ablation.py --summarize-only --ablation-dir <thư mục>` để tạo lại bảng.
+- **Resume:** run nào đã có `seed_*.json` thành công, với cùng cấu hình, thì được bỏ qua. Bị ngắt thì chạy lại đúng lệnh cũ.
+- **Kết quả từng run:** `results/ablation_v2/<group>/<dataset>/<variant>/seed_<seed>.json`.
+- **Nên tải nguyên thư mục `results/ablation_v2`** (cả các file `seed_*.json`). Sau đó chạy `python experiments/ablation.py --summarize-only --ablation-dir <thư mục>` là tạo lại được bảng.
 - **Bảng tổng hợp:** `summary.md` (kèm `.csv` và `.json`), gồm:
   - **average rank ± std** của các biến thể, tính trên tất cả dataset và tách theo small/large, binary/regression. Có bảng cho test và bảng cho val;
   - số dataset mà mỗi biến thể tốt hơn baseline;
-  - **Wilcoxon p** khi so từng biến thể với baseline qua các dataset, tính trên mức cải thiện tương đối của mean;
+  - **Wilcoxon p** khi so từng biến thể với baseline, tính trên mức cải thiện tương đối của mean;
   - **Friedman p** cho cả nhóm biến thể;
-  - mỗi dataset một bảng chi tiết: mean ± std, Δ so với baseline, số seed tốt hơn baseline, rank, và val.
+  - mỗi dataset một bảng chi tiết.

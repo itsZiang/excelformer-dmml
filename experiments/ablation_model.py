@@ -6,23 +6,28 @@ module initialized using typical Kaiming initialization, along with a vanilla ML
     spa  on:  semi-permeable attention, i.e. the authors' causal mask over the features sorted by
               mutual information (feature i attends only to features j <= i)
          off: vanilla self-attention, every feature attends to every feature
-    iai  on:  interaction-attenuated initialization, scale config.MODEL["init_scale"] (0.01) for
-              W_q, W_k, W_v and for the first linear layer of the feed-forward block, as in the
-              authors' code (bin/excel_former.py)
+    iai  on:  interaction-attenuated initialization: weight variance x 1e-4 (init_scale 0.01) for
+              iai_scope "spa":  W_q, W_k, W_v, W_out ("all the parameters in the SPA module",
+                                paper Sec. 3.1)
+              iai_scope "code": W_q, W_k, W_v and the first feed-forward layer (authors' code)
          off: typical Kaiming uniform initialization (scale 1, the default of nn.Linear)
-    glu  on:  tanh-GLU: Linear(d, 2d) -> a * tanh(b)
+    glu  on:  tanh-GLU feed-forward: Linear(d, 2d) -> a * tanh(b), and the GLU embedding tokenizer
          off: vanilla FFN: Linear(d, d) -> ReLU -> Linear(d, d), the same 2*d*d weights as the GLU
               ("both the vanilla FFN and GLU employ two fully connection layers ... similar
-              computational costs", paper Sec. 3)
+              computational costs", paper Sec. 3); with linear_tokenizer also a linear tokenizer
+              x_i * W_i + b_i instead of the GLU embedding (paper Sec. 3.2: "Here we also use GLU
+              to replace it")
 
-Everything else (GLU embedding tokenizer, pre-normalization, last_fc over the tokens, PReLU,
-head) is the authors' ExcelFormer. With spa = iai = glu = True this model is the authors'
-ExcelFormer, parameter for parameter (checked by test_ablation.py).
+Everything else (pre-normalization, last_fc over the tokens, PReLU, head) is the authors'
+ExcelFormer. With iai_scope "code", linear_tokenizer False and spa = iai = glu = True this model
+is the authors' ExcelFormer, parameter for parameter (checked by test_ablation.py).
 """
 from __future__ import annotations
 
+import math
 import typing as ty
 
+import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.nn.init as nn_init
@@ -33,23 +38,59 @@ import data_utils  # noqa: F401  (puts ExcelFormer/ on sys.path)
 from bin import ExcelFormer  # noqa: E402
 from bin.excel_former import attenuated_kaiming_uniform_  # noqa: E402
 
+IAI_SCOPES = ("spa", "code")
+
+
+class LinearTokenizer(nn.Module):
+    """x_i -> x_i * W_i + b_i for every feature i (FT-Transformer's tokenizer without [CLS]).
+    Initialized like the weight and bias of the authors' GLU tokenizer."""
+
+    def __init__(self, d_numerical: int, d_token: int) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.empty(d_numerical, d_token))
+        self.bias = nn.Parameter(torch.empty(d_numerical, d_token))
+        attenuated_kaiming_uniform_(self.weight)
+        nn_init.kaiming_uniform_(self.bias, a=math.sqrt(5))
+
+    @property
+    def n_tokens(self) -> int:
+        return len(self.weight)
+
+    def forward(self, x_num: Tensor) -> Tensor:
+        return self.weight[None] * x_num[:, :, None] + self.bias[None]
+
 
 class AblationExcelFormer(ExcelFormer):
-    def __init__(self, *, spa: bool, iai: bool, glu: bool, init_scale: float | None = None, **model_kwargs):
-        if init_scale is None:
-            init_scale = config.MODEL["init_scale"]
-        init_scale = init_scale if iai else 1.0
-        super().__init__(init_scale=init_scale, **model_kwargs)
+    def __init__(self, *, spa: bool, iai: bool, glu: bool, iai_scope: str = "spa",
+                 linear_tokenizer: bool = True, init_scale: float | None = None, **model_kwargs):
+        if iai_scope not in IAI_SCOPES:
+            raise ValueError(f"iai_scope must be one of {IAI_SCOPES}, got {iai_scope!r}")
+        scale = config.MODEL["init_scale"] if init_scale is None else init_scale
+        # The parent attenuates W_q, W_k, W_v and linear0 with its init_scale (the authors' code).
+        super().__init__(init_scale=scale if (iai and iai_scope == "code") else 1.0, **model_kwargs)
         self.spa, self.iai, self.glu = spa, iai, glu
+        self.iai_scope, self.linear_tokenizer = iai_scope, linear_tokenizer
+        d = model_kwargs["d_token"]
+
+        if iai and iai_scope == "spa":  # every weight of the attention module
+            for layer in self.layers:
+                attention = layer["attention"]
+                for linear in [attention.W_q, attention.W_k, attention.W_v, attention.W_out]:
+                    if linear is not None:
+                        attenuated_kaiming_uniform_(linear.weight, scale=scale)
+                        nn_init.zeros_(linear.bias)
+
         if not glu:
-            d = model_kwargs["d_token"]
+            first_scale = scale if (iai and iai_scope == "code") else 1.0
             for layer in self.layers:
                 layer["linear0"] = nn.Linear(d, d)
                 layer["linear1"] = nn.Linear(d, d)
-                attenuated_kaiming_uniform_(layer["linear0"].weight, scale=init_scale)  # like the GLU's linear0
-                attenuated_kaiming_uniform_(layer["linear1"].weight)                    # like W_out: scale 1
+                attenuated_kaiming_uniform_(layer["linear0"].weight, scale=first_scale)
+                attenuated_kaiming_uniform_(layer["linear1"].weight)
                 nn_init.zeros_(layer["linear0"].bias)
                 nn_init.zeros_(layer["linear1"].bias)
+            if linear_tokenizer:
+                self.tokenizer = LinearTokenizer(model_kwargs["d_numerical"], d)
 
     def _attention(self, attention: nn.Module, x: Tensor) -> Tensor:
         """The authors' MultiheadAttention (same parameters), with the SPA mask switchable."""
@@ -101,8 +142,11 @@ class AblationExcelFormer(ExcelFormer):
         return x.squeeze(-1)
 
 
-def build_ablation_model(variant: str, n_features: int, d_out: int, **overrides) -> AblationExcelFormer:
-    """The model of one Table-4 variant (config.ABLATION_VARIANTS) with the paper's settings."""
+def build_ablation_model(variant: str, n_features: int, d_out: int, settings: dict | None = None,
+                         **overrides) -> AblationExcelFormer:
+    """The model of one Table-4 variant (config.ABLATION_VARIANTS) with the paper's settings.
+    settings: iai_scope / linear_tokenizer, default config.ABLATION."""
     model_kwargs = {**config.MODEL, **overrides}
     return AblationExcelFormer(d_numerical=n_features, d_out=d_out, categories=None,
-                               **config.ABLATION_VARIANTS[variant], **model_kwargs)
+                               **config.ABLATION_VARIANTS[variant], **{**config.ABLATION, **(settings or {})},
+                               **model_kwargs)
