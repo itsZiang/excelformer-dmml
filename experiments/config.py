@@ -109,6 +109,10 @@ TRAINING = {
     "beta": 0.5,                 # Beta(0.5, 0.5) for Feat-Mix and Hid-Mix
 }
 
+# Improvement (topk.py): every run also records the average prediction of the TOPK epochs with the
+# best validation score. Only the reporting changes, not the training.
+TOPK = 5
+
 # Batch sizes of the authors' script: per dataset (FT-Transformer settings), otherwise by #features.
 BATCH_SIZE_BY_DATASET = {
     "churn": 128, "eye": 128, "gesture": 128, "california": 256, "house": 256,

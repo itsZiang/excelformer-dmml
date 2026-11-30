@@ -2,6 +2,8 @@
 
 Each (group, mix type, dataset, seed) run writes
     results/<group>/<mix_type>/<dataset>/seed_<seed>.json
+with the paper's score (test score at the best validation epoch) and the score of the top-k
+checkpoint ensemble of the same run (topk.py; no extra training).
 Runs that already finished are skipped, so the same command resumes an interrupted
 experiment. Several runs train at the same time on the GPU(s) (--workers). At the end,
 evaluate.py writes the comparison with the paper.
@@ -33,6 +35,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import data_utils  # noqa: E402
+import topk  # noqa: E402
 from bin import ExcelFormer  # noqa: E402  (ExcelFormer/ is put on sys.path by data_utils)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -75,8 +78,9 @@ def build_optimizer(model: torch.nn.Module, lr: float) -> torch.optim.Optimizer:
 
 
 def train_run(group: str, dataset_name: str, seed: int, mix_type: str, beta: float,
-              max_epochs: int, patience: int) -> dict[str, Any]:
-    """Train one seed on one dataset, save and return its result."""
+              max_epochs: int, patience: int, k: int = config.TOPK) -> dict[str, Any]:
+    """Train one seed on one dataset, save and return its result.
+    k > 0 also records the score of the top-k checkpoint ensemble (topk.py)."""
     model = optimizer = None
     try:
         seed_everything(seed)
@@ -94,16 +98,17 @@ def train_run(group: str, dataset_name: str, seed: int, mix_type: str, beta: flo
         lr, warmup = config.TRAINING["lr"], config.TRAINING["warmup_epochs"]
         optimizer = build_optimizer(model, lr)
         scheduler = CosineAnnealingLR(optimizer, T_max=max(1, max_epochs - warmup))
+        best_k = topk.TopK(k) if k > 0 else None
 
         @torch.inference_mode()
-        def evaluate() -> tuple[float, float]:
+        def evaluate() -> tuple[float, float, np.ndarray]:
             model.eval()
             prediction = torch.cat([
                 model(X_eval[i:i + config.EVAL_BATCH_SIZE], None)
                 for i in range(0, len(X_eval), config.EVAL_BATCH_SIZE)
             ]).float().cpu().numpy()
             return (data_utils.score(data, "val", prediction[:n_val]),
-                    data_utils.score(data, "test", prediction[n_val:]))
+                    data_utils.score(data, "test", prediction[n_val:]), prediction)
 
         best_val, test_at_best_val, best_test = -np.inf, -np.inf, -np.inf
         best_epoch, no_improvement, history = 0, 0, []
@@ -139,7 +144,9 @@ def train_run(group: str, dataset_name: str, seed: int, mix_type: str, beta: flo
                 loss_sum += loss.detach()
                 n_batches += 1
 
-            val_score, test_score = evaluate()
+            val_score, test_score, prediction = evaluate()
+            if best_k is not None:  # keep the predictions of the k best validation epochs
+                best_k.add(val_score, epoch, prediction[:n_val], prediction[n_val:])
             history.append({"epoch": epoch, "lr": optimizer.param_groups[0]["lr"],
                             "loss": float(loss_sum.item() / n_batches), "val": val_score, "test": test_score})
             if val_score > best_val:
@@ -157,6 +164,7 @@ def train_run(group: str, dataset_name: str, seed: int, mix_type: str, beta: flo
             "best_validation_score": best_val,
             "best_epoch": best_epoch,
             "best_test_score_during_training": best_test,
+            **(best_k.scores(data) if best_k is not None else {}),  # test_score_topk_ensemble, ...
             "epochs": len(history), "seconds": time.time() - start_time,
             "batch_size": batch_size, "beta": beta, "max_epochs": max_epochs, "patience": patience,
             "history": history,
@@ -215,7 +223,7 @@ def pending_runs(groups: list[str], mix_types: list[str], seeds: list[int],
 
 
 def run_all(jobs: list[tuple[str, str, str, int]], n_workers: int, beta: float,
-            max_epochs: int, patience: int) -> int:
+            max_epochs: int, patience: int, k: int = config.TOPK) -> int:
     """Train the jobs; returns the number of failed runs."""
     n_failed, started = 0, time.time()
 
@@ -223,14 +231,16 @@ def run_all(jobs: list[tuple[str, str, str, int]], n_workers: int, beta: float,
         nonlocal n_failed
         where = f"{result['group']}/{result['mix_type']} {result['dataset']} seed {result['seed']}"
         if result["status"] == "success":
-            print(f"[{index}/{len(jobs)}] {where}: test {result['test_score_at_best_validation']:.4f} "
+            top = result.get("test_score_topk_ensemble")
+            top_text = "" if top is None else f"top-{result['topk']} {top:.4f} "
+            print(f"[{index}/{len(jobs)}] {where}: test {result['test_score_at_best_validation']:.4f} {top_text}"
                   f"({result['metric']}, best epoch {result['best_epoch']}/{result['epochs']}, "
                   f"{result['seconds']:.0f}s) | elapsed {(time.time() - started) / 60:.1f} min", flush=True)
         else:
             n_failed += 1
             print(f"[{index}/{len(jobs)}] {where}: FAILED {result['error_type']}: {result['error']}", flush=True)
 
-    kwargs = dict(beta=beta, max_epochs=max_epochs, patience=patience)
+    kwargs = dict(beta=beta, max_epochs=max_epochs, patience=patience, k=k)
     if n_workers == 1:
         for index, (group, mix_type, name, seed) in enumerate(jobs, 1):
             report(index, train_run(group, name, seed, mix_type, **kwargs))
@@ -267,6 +277,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--beta", type=float, default=config.TRAINING["beta"])
     parser.add_argument("--max-epochs", type=int, default=config.TRAINING["max_epochs"])
     parser.add_argument("--patience", type=int, default=config.TRAINING["patience"])
+    parser.add_argument("--topk", type=int, default=config.TOPK,
+                        help="also record the top-k checkpoint ensemble of every run (0 = off)")
     parser.add_argument("--artifacts", default=None, help=f"datasets folder [{config.ARTIFACTS_DIR}]")
     parser.add_argument("--results", default=None, help=f"results folder [{config.RESULTS_DIR}]")
     parser.add_argument("--cache", default=None, help=f"mutual-information cache [{config.CACHE_DIR}]")
@@ -293,7 +305,7 @@ def main() -> int:
           f"{DEVICE}{f' x{n_gpus} GPUs' if n_gpus > 1 else ''}")
     print(f"results: {config.RESULTS_DIR}", flush=True)
 
-    n_failed = run_all(jobs, n_workers, args.beta, args.max_epochs, args.patience) if jobs else 0
+    n_failed = run_all(jobs, n_workers, args.beta, args.max_epochs, args.patience, args.topk) if jobs else 0
     if n_failed:
         print(f"{n_failed} run(s) failed (see 'error' in their seed_*.json); run the same command to retry.")
 

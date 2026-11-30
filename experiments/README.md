@@ -9,6 +9,10 @@ experiments/
 ├── train.py           # train (song song trên GPU, tự resume) rồi gọi evaluate
 ├── run_train.sh       # vài dòng gọi train.py với các tham số chính
 ├── evaluate.py        # trung bình 5 seed so với số của paper -> results/comparison_<group>.json
+├── topk.py            # cải tiến top-k checkpoint ensemble (xem ../README.md)
+├── compare_topk.py    # so top-k với cách chọn epoch của paper -> results/topk_<group>_<mix>.md
+├── run_topk.sh        # thí nghiệm top-k của báo cáo (small, Hid-Mix, 5 seed)
+├── test_topk.py
 ├── requirements.txt
 ├── paper_results/     # small.csv (Table 14), large.csv (Table 15): số của paper để đối chiếu
 └── artifacts/         # data đã có sẵn: small/<dataset>/, large/<dataset>/
@@ -42,7 +46,7 @@ Hoặc gọi thẳng `python experiments/train.py` với flag. Một số flag h
 
 ## Kết quả
 
-- `results/<group>/<mix_type>/<dataset>/seed_<seed>.json` là kết quả của một run. File này ghi `test_score_at_best_validation` (điểm test tại epoch có validation tốt nhất, đúng con số paper báo cáo), cùng `best_epoch`, `batch_size` và lịch sử từng epoch.
+- `results/<group>/<mix_type>/<dataset>/seed_<seed>.json` là kết quả của một run. File này ghi `test_score_at_best_validation` (điểm test tại epoch có validation tốt nhất, đúng con số paper báo cáo), `test_score_topk_ensemble` (trung bình dự đoán của 5 epoch có validation tốt nhất, tắt bằng `--topk 0`), cùng `best_epoch`, `batch_size` và lịch sử từng epoch.
 - `results/comparison_small.json` và `results/comparison_large.json` so sánh với paper (riêng `none` paper không có số từng dataset nên `paper` là `null`). Mỗi dòng gồm `dataset`, `paper`, `ours` và `metric` (`roc_auc`, `accuracy` hay `neg_rmse`), trong đó `ours` là trung bình `test_score_at_best_validation` qua các seed. Cột `metric` cũng là cột cuối của `paper_results/*.csv`.
 - **Metric** giống paper, càng cao càng tốt:
   - binary: AUC;
