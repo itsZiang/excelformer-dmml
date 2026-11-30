@@ -165,7 +165,30 @@ Kết quả vòng 6: `sam` làm model gần như không học được (2/30 b�
 | `fm_teacher_res` | `Λy₁ + (1−Λ)y₂ + [T(x̃) − (ΛT(x₁) + (1−Λ)T(x₂))]`: nội suy của paper cộng phần phi tuyến mà teacher ước lượng. Khi không có gì bị trộn thì đúng bằng nhãn thật |
 | `<config>+topk` | Cùng các run, báo cáo bằng top-5 ensemble |
 
-Chi phí: thời gian gần như không đổi (teacher fit một lần, dự đoán trên CPU cho mỗi batch).
+Chi phí: teacher fit một lần, rồi dự đoán trên CPU cho mỗi batch. Trên Colab, tổng thời gian của `fm_teacher_res` lớn hơn `original` 24% và lớn hơn `feat_mix` 52%. Lúc dự đoán vẫn chỉ dùng ExcelFormer.
+
+Kết quả vòng 7 (5 seed):
+- `fm_teacher` bị loại: nhãn chỉ tốt bằng teacher (yacht −228%).
+- `fm_teacher_res` so với `feat_mix`: 18/12 bộ, p = 0.25. Tách theo tác vụ:
+  - regression: 10/5 bộ, +7.7%;
+  - classification: +0.02%.
+- `fm_teacher_res+topk` so với `original`: 24/7 bộ, +4.1%, p = 0.0009.
+- Fish-market −11% đã được kiểm chứng là nhiễu: với 20 seed còn −1.3%, p = 0.20. Bodyfat với 20 seed vẫn +34%, 19/20 seed.
+
+**Kiểm chứng vòng 7 (`run_confirm.sh`), ghi lại trước khi có kết quả.**
+- **Giả thuyết:** trên regression, nhãn teacher-residual giúp Feat-Mix.
+- **Thiết kế:**
+  - 15 bộ regression nhỏ, **20 seed mới** (1..20).
+  - Config: `feat_mix`, `fm_teacher_res`, và `original` (tự chạy kèm). Tổng 900 run.
+- **Kiểm định chính (duy nhất):**
+  - Đại lượng: mức cải thiện tương đối của RMSE trung bình (tại epoch có val tốt nhất), `fm_teacher_res` so với `feat_mix`, tính cho từng bộ.
+  - Phép thử: Wilcoxon signed-rank trên 15 bộ, hai phía, α = 0.05.
+- **Các so sánh khác `confirm.py` in ra chỉ là phụ:** sign test, kiểm định từng bộ, top-k, so với `original`.
+
+```bash
+bash experiments/run_confirm.sh          # 900 run, rồi in và ghi results/confirm/confirm.md
+python experiments/confirm.py <folder>   # chỉ phân tích lại
+```
 
 Tất cả đều không dùng các tuỳ chọn này nếu không bật: `train.py` khi chạy bình thường cho kết quả y hệt trước. Các thay đổi trong `train.py`:
 - vòng lặp train được tách thành `fit()`;
