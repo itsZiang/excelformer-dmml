@@ -20,6 +20,12 @@ single optimizer step, so a run takes only ~45 Adam steps before its best epoch)
 7. C-Mixup for regression (Yao et al., NeurIPS 2022, "C-Mixup: Improving Generalization in
    Regression"): Hid-Mix partners are drawn with probability ~ exp(-(y_i - y_j)^2 / (2 bw^2)) instead
    of uniformly, so mixed labels stay plausible. Classification is unchanged.
+
+Round 4, weight ensembles (one model at prediction time, unlike the top-k output ensemble):
+8. Weight soups of the k best-validation epochs (Wortsman et al., ICML 2022, "Model soups"; same
+   idea as SWA, Izmailov et al., UAI 2018): "uniform" averages the weights of the k checkpoints;
+   "greedy" goes through them from the best validation score down and keeps a checkpoint only if
+   the averaged model's validation score does not drop.
 """
 from __future__ import annotations
 
@@ -197,3 +203,49 @@ def hidden_mix_forward(model: nn.Module, x: Tensor, beta: float, partners: Tenso
     finally:
         handle.remove()
     return prediction, rates[:, 0].float(), partners
+
+
+# --------------------------------------------------------------------------- 8. weight soups
+class TopKWeights:
+    """Copies of the weights of the k epochs with the best validation score (same order as TopK)."""
+
+    def __init__(self, k: int) -> None:
+        self.k = k
+        self.items: list[tuple[float, int, dict[str, Tensor]]] = []  # (val score, epoch, state dict)
+
+    def add(self, val_score: float, epoch: int, model: nn.Module) -> None:
+        if len(self.items) >= self.k and val_score <= self.items[-1][0]:
+            return  # not in the top k (on ties the earlier epoch stays, as in TopK)
+        state = {name: tensor.detach().clone() for name, tensor in model.state_dict().items()}
+        self.items.append((val_score, epoch, state))
+        self.items.sort(key=lambda item: (-item[0], item[1]))
+        del self.items[self.k:]
+
+    def scores(self, model: nn.Module, evaluate) -> dict:
+        """Uniform and greedy soup; evaluate(model) -> (val score, test score, prediction)."""
+        soup = copy.deepcopy(model)
+
+        def score_of(states: list[dict[str, Tensor]]) -> tuple[float, float]:
+            soup.load_state_dict(average_weights(states))
+            val, test, _ = evaluate(soup)
+            return val, test
+
+        uniform_val, uniform_test = score_of([item[2] for item in self.items])
+        greedy = [self.items[0]]
+        greedy_val, greedy_test = score_of([self.items[0][2]])  # = the best epoch alone
+        for item in self.items[1:]:
+            val, test = score_of([g[2] for g in greedy] + [item[2]])
+            if val >= greedy_val:
+                greedy.append(item)
+                greedy_val, greedy_test = val, test
+        del soup
+        return {"soup_k": self.k, "soup_epochs": [item[1] for item in self.items],
+                "val_score_uniform_soup": uniform_val, "test_score_uniform_soup": uniform_test,
+                "greedy_soup_epochs": [item[1] for item in greedy],
+                "val_score_greedy_soup": greedy_val, "test_score_greedy_soup": greedy_test}
+
+
+def average_weights(states: list[dict[str, Tensor]]) -> dict[str, Tensor]:
+    """Element-wise mean of floating-point tensors; other tensors are taken from the first state."""
+    return {name: torch.stack([s[name] for s in states]).mean(0) if states[0][name].is_floating_point()
+            else states[0][name] for name in states[0]}

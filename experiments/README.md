@@ -116,6 +116,19 @@ Kết quả vòng 2: không cải tiến nào có gain ổn định khi so đún
 
 Chi phí: không đáng kể (chỉ encode 5 lần lúc nạp dữ liệu).
 
+Kết quả vòng 3: `cat_oof` không cải thiện (7 tốt hơn / 12 kém hơn trên 22 bộ, p = 0.23) và kém ổn định hơn (std nhỏ hơn chỉ trên 6/21 bộ, p = 0.033).
+
+**Vòng 4 (mặc định của `run_improve.sh`): weight soup.** Top-k ensemble output cần giữ 5 model và chạy 5 lần forward khi dự đoán. Weight soup lấy trung bình **trọng số** của các checkpoint, nên khi dự đoán chỉ còn **1 model** (Model Soups, Wortsman et al., ICML 2022; cùng ý tưởng với SWA, Izmailov et al., UAI 2018).
+
+| config | thay đổi |
+|---|---|
+| `soup_runs` | Chạy lại `original` y hệt (train không đổi), lưu thêm trọng số của 5 epoch có val tốt nhất. Điểm của config này cho biết mức nhiễu giữa hai lần chạy cùng seed trên GPU |
+| `uniform_soup` | 1 model, trọng số là trung bình của 5 epoch val tốt nhất |
+| `greedy_soup` | 1 model: duyệt các checkpoint theo val giảm dần, chỉ thêm vào soup nếu val của model trung bình không giảm (luôn bắt đầu từ epoch tốt nhất) |
+| `soup_runs+topk` | Top-5 ensemble output của chính các run đó, để so trực tiếp với soup |
+
+Cả 4 điểm số đến từ cùng một run, nên không tốn thêm thời gian train. Chỉ có thêm 5–9 lần đánh giá ở cuối mỗi run.
+
 Tất cả đều không dùng các tuỳ chọn này nếu không bật: `train.py` khi chạy bình thường cho kết quả y hệt trước. Các thay đổi trong `train.py`:
 - vòng lặp train được tách thành `fit()`;
 - thêm mix type `feat_hid_mix`;

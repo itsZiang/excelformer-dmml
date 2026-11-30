@@ -185,6 +185,41 @@ def test_cat_oof_runs_only_with_categorical_features() -> None:
     assert torch.equal(data.y["train"], data_oof.y["train"])
 
 
+def test_average_weights_and_topk_weights() -> None:
+    states = [{"w": torch.tensor([1.0, 3.0]), "n": torch.tensor([7])},
+              {"w": torch.tensor([3.0, 5.0]), "n": torch.tensor([9])}]
+    avg = improvements.average_weights(states)
+    assert torch.equal(avg["w"], torch.tensor([2.0, 4.0])) and torch.equal(avg["n"], torch.tensor([7]))
+    model, top, top_w = torch.nn.Linear(2, 1), improvements.TopK(2), improvements.TopKWeights(2)
+    for epoch, val in enumerate([0.5, 0.9, 0.7, 0.9, 0.1], 1):
+        with torch.no_grad():
+            model.weight.fill_(float(epoch))
+        top.add(val, epoch, np.zeros(1), np.zeros(1))
+        top_w.add(val, epoch, model)
+    assert [i[1] for i in top_w.items] == [i[1] for i in top.items] == [2, 4]  # same epochs as TopK
+    assert [float(i[2]["weight"][0, 0]) for i in top_w.items] == [2.0, 4.0]  # copies, not references
+
+
+def test_weight_soup_in_fit() -> None:
+    import data_utils
+    import train
+    data = data_utils.load_dataset("small", "bodyfat")
+    data.X["train"], data.y["train"] = data.X["train"][:48], data.y["train"][:48]
+
+    def run(**kwargs) -> dict:
+        train.seed_everything(0)
+        model = improvements.build_model(data.X["train"].shape[1], data.d_out, **TINY).to(train.DEVICE)
+        return train.fit(model, data, 16, "hidden_mix", 0.5, max_epochs=6, patience=10, **kwargs)
+
+    plain, soup = run(), run(weight_soup=3, topk=3)
+    assert [h["val"] for h in plain["history"]] == [h["val"] for h in soup["history"]]  # training unchanged
+    assert soup["soup_epochs"] == soup["topk_epochs"] and soup["greedy_soup_epochs"][0] == soup["best_epoch"]
+    assert len(soup["greedy_soup_epochs"]) >= 1 and soup["val_score_greedy_soup"] >= soup["best_validation_score"]
+    one = run(weight_soup=1)  # a soup of one checkpoint is the best epoch itself
+    assert abs(one["test_score_uniform_soup"] - one["test_score_at_best_validation"]) < 1e-6
+    assert abs(one["test_score_greedy_soup"] - one["test_score_at_best_validation"]) < 1e-6
+
+
 if __name__ == "__main__":
     tests = [value for name, value in dict(globals()).items() if name.startswith("test_")]
     for test in tests:

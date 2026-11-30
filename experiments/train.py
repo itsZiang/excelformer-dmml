@@ -77,7 +77,7 @@ def build_optimizer(model: torch.nn.Module, lr: float) -> torch.optim.Optimizer:
 
 def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, mix_type: str,
         beta: float, max_epochs: int, patience: int, ema_decay: float = 0.0, topk: int = 0,
-        c_mixup_bandwidth: float = 0.0) -> dict[str, Any]:
+        c_mixup_bandwidth: float = 0.0, weight_soup: int = 0) -> dict[str, Any]:
     """Train the model on data["train"] with early stopping on validation (the authors' loop).
 
     Returns the training part of a result record: test score at the best validation epoch, best
@@ -86,7 +86,9 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
       mix_type "feat_hid_mix": every batch uses Feat-Mix or Hid-Mix, at random;
       ema_decay > 0: an EMA of the weights (updated per epoch) is evaluated, selected and reported;
       topk > 0: also the test score of the average prediction of the topk best validation epochs;
-      c_mixup_bandwidth > 0: on regression, Hid-Mix partners are drawn by C-Mixup (label distance).
+      c_mixup_bandwidth > 0: on regression, Hid-Mix partners are drawn by C-Mixup (label distance);
+      weight_soup > 0: also the scores of the uniform and greedy weight soups of the weight_soup best
+      validation epochs (training itself is unchanged).
     """
     X_train, y_train = data.X["train"].to(DEVICE), data.y["train"].to(DEVICE)
     X_eval = torch.cat([data.X["val"], data.X["test"]]).to(DEVICE)  # val and test in one pass
@@ -101,6 +103,7 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
     scheduler = CosineAnnealingLR(optimizer, T_max=max(1, max_epochs - warmup))
     ema = improvements.WeightEMA(model, ema_decay) if ema_decay > 0 else None
     best_k = improvements.TopK(topk) if topk > 0 else None
+    best_weights = improvements.TopKWeights(weight_soup) if weight_soup > 0 else None
 
     @torch.inference_mode()
     def evaluate(eval_model: torch.nn.Module) -> tuple[float, float, np.ndarray]:
@@ -156,6 +159,8 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
         if ema is not None:
             ema.update(model)
         val_score, test_score, prediction = evaluate(ema.model if ema is not None else model)
+        if best_weights is not None:
+            best_weights.add(val_score, epoch, ema.model if ema is not None else model)
         if best_k is not None:
             best_k.add(val_score, epoch, prediction[:n_val], prediction[n_val:])
         history.append({"epoch": epoch, "lr": optimizer.param_groups[0]["lr"],
@@ -168,7 +173,8 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
         if no_improvement >= patience:
             break
 
-    del optimizer, ema
+    soups = best_weights.scores(model, evaluate) if best_weights is not None else {}
+    del optimizer, ema, best_weights
     return {
         "metric": data.metric_name, "score_units": "original",
         "test_score_at_best_validation": test_at_best_val,   # the number the paper reports
@@ -176,6 +182,7 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
         "best_epoch": best_epoch,
         "best_test_score_during_training": best_test,
         **(best_k.scores(data) if best_k is not None else {}),
+        **soups,
         "epochs": len(history), "seconds": time.time() - start_time,
         "batch_size": batch_size, "beta": beta, "max_epochs": max_epochs, "patience": patience,
         "ema_decay": ema_decay,
