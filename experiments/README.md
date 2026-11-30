@@ -129,6 +129,18 @@ Kết quả vòng 3: `cat_oof` không cải thiện (7 tốt hơn / 12 kém hơn
 
 Cả 4 điểm số đến từ cùng một run, nên không tốn thêm thời gian train. Chỉ có thêm 5–9 lần đánh giá ở cuối mỗi run.
 
+Kết quả vòng 4: uniform soup tăng điểm ngang top-k (23/7 bộ, p = 0.004) mà chỉ cần 1 model khi dự đoán, nhưng kém ổn định hơn. Greedy soup an toàn nhất (bộ tệ nhất −1.7%) nhưng gain nhỏ hơn (p = 0.014).
+
+**Vòng 5 (mặc định của `run_improve.sh`).**
+
+| config | thay đổi |
+|---|---|
+| `ple` | Piecewise-linear encoding (Gorishniy et al., NeurIPS 2022), đúng chỗ `TODO: replace with PWE` trong `bin/excel_former.py:308`. Bin là các quantile của tập train (≤48 bin mỗi feature, ít hơn trên bộ nhỏ). Giữ nguyên token GLU và cộng thêm `PLE(x_j) @ W_j` với `W_j` khởi tạo bằng 0 ("version B" của rtdl), nên lúc bắt đầu model y hệt bản gốc |
+| `hl_gauss` | HL-Gauss loss cho regression (Imani & White, ICML 2018; Farebrother et al. 2024): head ra 51 logit trên các bin phủ khoảng nhãn train (+10% hai đầu). Target là phân phối Gaussian (σ = 0.75 độ rộng bin) tích phân trên từng bin, loss là cross-entropy, dự đoán là giá trị kỳ vọng. Hid-Mix trộn hai phân phối target với hệ số λ, giống cách làm với classification. Chỉ chạy trên 15 bộ regression |
+| `ple+topk`, `hl_gauss+topk` | Cùng các run, báo cáo bằng top-5 ensemble |
+
+Các hướng khác đã cân nhắc nhưng không thử: periodic/PBLD (cùng họ với periodic và hybrid đã fail), smooth clipping + scaling layer (quantile transform đã giới hạn giá trị feature; scaling layer cần lr riêng), soft-SPA mask (SPA đóng góp rất ít trong ablation), ModernNCA (vướng với Hid-Mix, nhiều lựa chọn thiết kế).
+
 Tất cả đều không dùng các tuỳ chọn này nếu không bật: `train.py` khi chạy bình thường cho kết quả y hệt trước. Các thay đổi trong `train.py`:
 - vòng lặp train được tách thành `fit()`;
 - thêm mix type `feat_hid_mix`;

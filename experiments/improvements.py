@@ -26,6 +26,17 @@ Round 4, weight ensembles (one model at prediction time, unlike the top-k output
    idea as SWA, Izmailov et al., UAI 2018): "uniform" averages the weights of the k checkpoints;
    "greedy" goes through them from the best validation score down and keeps a checkpoint only if
    the averaged model's validation score does not drop.
+
+Round 5:
+9. Piecewise-linear encoding (PLE, Gorishniy et al., NeurIPS 2022), the "TODO: replace with PWE" of
+   the authors' model. Bins are training-set quantiles of every feature (<= 48 per feature); the
+   encoding of x in bin t is 1 for bins below, (x - left_t) / width_t inside, 0 above. As in the
+   authors' "version B" of rtdl_num_embeddings, the GLU tokens are kept and a per-feature linear map
+   of the encoding is added, initialized at zero: the model starts exactly as the original.
+10. HL-Gauss loss for regression (Imani & White, ICML 2018; Farebrother et al. 2024, "Stop
+   Regressing"): the head outputs 51 logits over bins spanning the training targets; the target is
+   a Gaussian (sigma = 0.75 bin width) integrated over the bins; cross-entropy loss; the prediction is
+   the expected value. Hid-Mix mixes the two target distributions with lambda, as for classification.
 """
 from __future__ import annotations
 
@@ -43,7 +54,7 @@ import config
 import data_utils  # noqa: F401  (puts ExcelFormer/ on sys.path)
 from bin import ExcelFormer  # noqa: E402
 
-TOKENIZERS = ("glu", "periodic", "hybrid")
+TOKENIZERS = ("glu", "periodic", "hybrid", "ple")
 
 
 # --------------------------------------------------------------------------- 1. periodic tokenizer
@@ -91,7 +102,7 @@ class HybridTokenizer(nn.Module):
 
 
 def build_model(n_features: int, d_out: int, tokenizer: str = "glu", periodic_sigma: float = 0.1,
-                periodic_frequencies: int = 48, **overrides) -> ExcelFormer:
+                periodic_frequencies: int = 48, bins: list[Tensor] | None = None, **overrides) -> ExcelFormer:
     """The authors' ExcelFormer with the default settings; tokenizer 'periodic' swaps the tokenizer,
     'hybrid' adds a shared periodic branch to the GLU tokenizer."""
     if tokenizer not in TOKENIZERS:
@@ -103,6 +114,10 @@ def build_model(n_features: int, d_out: int, tokenizer: str = "glu", periodic_si
     elif tokenizer == "hybrid":
         model.tokenizer = HybridTokenizer(model.tokenizer, n_features, model.head.in_features,
                                           periodic_frequencies, periodic_sigma)
+    elif tokenizer == "ple":
+        if bins is None or len(bins) != n_features:
+            raise ValueError("tokenizer 'ple' needs bins for every feature (compute_bins)")
+        model.tokenizer = PLETokenizer(model.tokenizer, bins, model.head.in_features)
     return model
 
 
@@ -249,3 +264,82 @@ def average_weights(states: list[dict[str, Tensor]]) -> dict[str, Tensor]:
     """Element-wise mean of floating-point tensors; other tensors are taken from the first state."""
     return {name: torch.stack([s[name] for s in states]).mean(0) if states[0][name].is_floating_point()
             else states[0][name] for name in states[0]}
+
+
+# --------------------------------------------------------------------------- 9. piecewise-linear encoding
+def compute_bins(X_train: Tensor, n_bins: int = 48) -> list[Tensor]:
+    """Bin edges per feature: distinct training-set quantiles (fewer than n_bins + 1 on small data)."""
+    levels = torch.linspace(0, 1, n_bins + 1, dtype=torch.float64)
+    # unique after the cast to float32: two float64 quantiles can round to the same float32 (width 0)
+    return [torch.unique(torch.quantile(X_train[:, j].double().cpu(), levels).float())
+            for j in range(X_train.shape[1])]
+
+
+class PiecewiseLinearEncoding(nn.Module):
+    """x (b, f) -> (b, f, T): per bin t of feature j, clamp((x - left) / width, 0, 1); the first bin is
+    not clipped below and the last not above (values outside the training range). Padding is 0."""
+
+    def __init__(self, bins: list[Tensor]) -> None:
+        super().__init__()
+        n_bins = [max(len(edges) - 1, 0) for edges in bins]
+        T = max(max(n_bins), 1)
+        left, width = torch.zeros(len(bins), T), torch.ones(len(bins), T)
+        low, high = torch.zeros(len(bins), T), torch.ones(len(bins), T)
+        mask = torch.zeros(len(bins), T)
+        for j, (edges, n) in enumerate(zip(bins, n_bins)):
+            if n == 0:
+                continue  # constant feature: no encoding, only the GLU token
+            left[j, :n], width[j, :n], mask[j, :n] = edges[:-1], edges[1:] - edges[:-1], 1.0
+            low[j, 0], high[j, n - 1] = -math.inf, math.inf
+            if n > 1:
+                high[j, 0], low[j, n - 1] = 1.0, 0.0
+        for name, value in [("left", left), ("width", width), ("low", low), ("high", high), ("mask", mask)]:
+            self.register_buffer(name, value)
+
+    def forward(self, x: Tensor) -> Tensor:
+        ratio = (x[:, :, None] - self.left) / self.width
+        return torch.minimum(torch.maximum(ratio, self.low), self.high) * self.mask
+
+
+class PLETokenizer(nn.Module):
+    """token_j = GLU_j(x_j) + PLE(x_j) @ W_j, W_j: (T, d) initialized at zero ("version B")."""
+
+    def __init__(self, glu: nn.Module, bins: list[Tensor], d_token: int) -> None:
+        super().__init__()
+        self.glu = glu
+        self.encoding = PiecewiseLinearEncoding(bins)
+        self.weight = nn.Parameter(torch.zeros(len(bins), self.encoding.left.shape[1], d_token))
+
+    @property
+    def n_tokens(self) -> int:
+        return len(self.weight)
+
+    def forward(self, x_num: Tensor) -> Tensor:
+        return self.glu(x_num) + torch.einsum("bft,ftd->bfd", self.encoding(x_num), self.weight)
+
+
+# --------------------------------------------------------------------------- 10. HL-Gauss loss
+class HLGauss:
+    """Regression as classification over n_bins bins spanning the training targets (+10% margin)."""
+
+    def __init__(self, y_train: Tensor, n_bins: int = 51, sigma_ratio: float = 0.75, margin: float = 0.1) -> None:
+        low, high = float(y_train.min()), float(y_train.max())
+        pad = margin * (high - low) if high > low else 1.0
+        self.edges = torch.linspace(low - pad, high + pad, n_bins + 1, device=y_train.device)
+        self.centers = (self.edges[1:] + self.edges[:-1]) / 2
+        self.sigma = sigma_ratio * float(self.edges[1] - self.edges[0])
+        self.n_bins = n_bins
+
+    def target(self, y: Tensor) -> Tensor:
+        cdf = torch.special.ndtr((self.edges[None] - y[:, None]) / self.sigma)  # b, n_bins + 1
+        probability = cdf[:, 1:] - cdf[:, :-1]
+        return probability / (cdf[:, -1:] - cdf[:, :1]).clamp_min(1e-12)
+
+    def loss(self, logits: Tensor, y: Tensor, lam: Tensor | None = None, y_other: Tensor | None = None) -> Tensor:
+        target = self.target(y)
+        if lam is not None:
+            target = lam[:, None] * target + (1 - lam[:, None]) * self.target(y_other)
+        return -(target * F.log_softmax(logits, dim=-1)).sum(-1).mean()
+
+    def predict(self, logits: Tensor) -> Tensor:
+        return F.softmax(logits.float(), dim=-1) @ self.centers

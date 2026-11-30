@@ -2,9 +2,10 @@
 # Compare ExcelFormer improvements with the original (ExcelFormer + Hid-Mix, default settings):
 # edit the settings below, then run  bash experiments/run_improve.sh
 
-# round 4 (default): weight soups of the top-5 epochs; soup_runs = rerun of original that records them
-# round 3: cat_oof (+topk); round 2: more_steps hybrid c_mixup (+topk); round 1: periodic feat_hid_mix ema topk
-CONFIGS="original topk soup_runs uniform_soup greedy_soup soup_runs+topk"
+# round 5 (default): ple = piecewise-linear encoding (authors' TODO), hl_gauss = HL-Gauss loss (regression)
+# round 4: soup_runs uniform_soup greedy_soup; round 3: cat_oof; round 2: more_steps hybrid c_mixup;
+# round 1: periodic feat_hid_mix ema topk
+CONFIGS="original topk ple hl_gauss ple+topk hl_gauss+topk"
 GROUP="small"                     # small | large | all
 SEEDS="42 20 31 53 64"
 MAX_EPOCHS=500

@@ -77,7 +77,7 @@ def build_optimizer(model: torch.nn.Module, lr: float) -> torch.optim.Optimizer:
 
 def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, mix_type: str,
         beta: float, max_epochs: int, patience: int, ema_decay: float = 0.0, topk: int = 0,
-        c_mixup_bandwidth: float = 0.0, weight_soup: int = 0) -> dict[str, Any]:
+        c_mixup_bandwidth: float = 0.0, weight_soup: int = 0, hl_gauss_bins: int = 0) -> dict[str, Any]:
     """Train the model on data["train"] with early stopping on validation (the authors' loop).
 
     Returns the training part of a result record: test score at the best validation epoch, best
@@ -88,7 +88,8 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
       topk > 0: also the test score of the average prediction of the topk best validation epochs;
       c_mixup_bandwidth > 0: on regression, Hid-Mix partners are drawn by C-Mixup (label distance);
       weight_soup > 0: also the scores of the uniform and greedy weight soups of the weight_soup best
-      validation epochs (training itself is unchanged).
+      validation epochs (training itself is unchanged);
+      hl_gauss_bins > 0: on regression, HL-Gauss loss (the model must output hl_gauss_bins logits).
     """
     X_train, y_train = data.X["train"].to(DEVICE), data.y["train"].to(DEVICE)
     X_eval = torch.cat([data.X["val"], data.X["test"]]).to(DEVICE)  # val and test in one pass
@@ -104,6 +105,7 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
     ema = improvements.WeightEMA(model, ema_decay) if ema_decay > 0 else None
     best_k = improvements.TopK(topk) if topk > 0 else None
     best_weights = improvements.TopKWeights(weight_soup) if weight_soup > 0 else None
+    hl = improvements.HLGauss(y_train, hl_gauss_bins) if hl_gauss_bins > 0 and is_regression else None
 
     @torch.inference_mode()
     def evaluate(eval_model: torch.nn.Module) -> tuple[float, float, np.ndarray]:
@@ -111,7 +113,10 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
         prediction = torch.cat([
             eval_model(X_eval[i:i + config.EVAL_BATCH_SIZE], None)
             for i in range(0, len(X_eval), config.EVAL_BATCH_SIZE)
-        ]).float().cpu().numpy()
+        ])
+        if hl is not None:  # improvement 10: logits over bins -> expected value
+            prediction = hl.predict(prediction)
+        prediction = prediction.float().cpu().numpy()
         return (data_utils.score(data, "val", prediction[:n_val]),
                 data_utils.score(data, "test", prediction[n_val:]), prediction)
 
@@ -133,7 +138,7 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
             x, y = X_train[ids], y_train[ids]
             optimizer.zero_grad(set_to_none=True)
             if mix_type == "none":
-                loss = loss_fn(model(x, None), y)
+                loss = hl.loss(model(x, None), y) if hl is not None else loss_fn(model(x, None), y)
             else:
                 batch_mix = mix_type
                 if mix_type == "feat_hid_mix":  # improvement 2: one of the two per batch
@@ -146,7 +151,9 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
                 # Feat-Mix: lambda = MI-weighted share of features kept; Hid-Mix / naive: the mix rate.
                 lam = (mi_weights * masks).sum(1) if batch_mix == "feat_mix" else masks
                 y_shuffled = y[torch.as_tensor(shuffled, device=DEVICE)]
-                if is_regression:
+                if hl is not None:  # improvement 10: mix the two target distributions
+                    loss = hl.loss(prediction, y, lam, y_shuffled)
+                elif is_regression:
                     loss = loss_fn(prediction, lam * y + (1 - lam) * y_shuffled)
                 else:
                     loss = (lam * loss_fn(prediction, y, reduction="none")

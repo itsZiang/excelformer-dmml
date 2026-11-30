@@ -41,7 +41,7 @@ import train  # noqa: E402
 TOPK = 5  # every run also records the top-k checkpoint ensemble (no extra training)
 BASE = {"mix_type": "hidden_mix", "tokenizer": "glu", "periodic_sigma": 0.1, "ema_decay": 0.0,
         "min_steps": 1, "c_mixup_bandwidth": 0.0, "cat_encoding": "catboost",
-        "weight_soup": 0}
+        "weight_soup": 0, "hl_gauss_bins": 0}
 TOPK_SCORE = "test_score_topk_ensemble"
 CONFIGS: dict[str, dict] = {
     # name: training settings, or {"same_runs_as": other config} for a different score of the same runs;
@@ -70,11 +70,16 @@ CONFIGS: dict[str, dict] = {
     "uniform_soup":  {"same_runs_as": "soup_runs", "score": "test_score_uniform_soup"},
     "greedy_soup":   {"same_runs_as": "soup_runs", "score": "test_score_greedy_soup"},
     "soup_runs+topk": {"same_runs_as": "soup_runs", "score": TOPK_SCORE},
+    # round 5: piecewise-linear encoding (authors' TODO) and HL-Gauss loss (regression only)
+    "ple":            {**BASE, "tokenizer": "ple"},
+    "hl_gauss":       {**BASE, "hl_gauss_bins": 51, "tasks": ["regression"]},
+    "ple+topk":       {"same_runs_as": "ple", "score": TOPK_SCORE},
+    "hl_gauss+topk":  {"same_runs_as": "hl_gauss", "score": TOPK_SCORE},
     # 5 + 6 + 7 + top-k; run it once the single ones are known
     "round2":       {**BASE, "min_steps": 4, "tokenizer": "hybrid", "c_mixup_bandwidth": 0.5,
                      "score": TOPK_SCORE},
 }
-DEFAULT_CONFIGS = ["original", "topk", "soup_runs", "uniform_soup", "greedy_soup", "soup_runs+topk"]
+DEFAULT_CONFIGS = ["original", "topk", "ple", "hl_gauss", "ple+topk", "hl_gauss+topk"]
 DESCRIPTIONS = {
     "original": "ExcelFormer + Hid-Mix, default settings (reference)",
     "periodic": "periodic tokenizer (PLR embeddings, sigma 0.1, 48 frequencies) instead of the GLU tokenizer",
@@ -95,6 +100,10 @@ DESCRIPTIONS = {
     "uniform_soup": f"one model: weights averaged over the {TOPK} best-validation epochs (soup_runs)",
     "greedy_soup": f"one model: greedy soup of the {TOPK} best-validation epochs, kept only if val does not drop",
     "soup_runs+topk": f"top-{TOPK} output ensemble of soup_runs (5 forward passes)",
+    "ple": "GLU tokens + zero-initialized piecewise-linear encoding (quantile bins, <= 48 per feature)",
+    "hl_gauss": "HL-Gauss loss: regression as classification over 51 bins, prediction = expected value",
+    "ple+topk": f"ple, scored by the top-{TOPK} ensemble",
+    "hl_gauss+topk": f"hl_gauss, scored by the top-{TOPK} ensemble",
 }
 REFERENCE = "original"
 
@@ -136,14 +145,18 @@ def improve_run(name: str, group: str, dataset_name: str, seed: int, max_epochs:
             data.X["train"], data.y["train"] = data.X["train"][:max_train_rows], data.y["train"][:max_train_rows]
         batch_size = improvements.capped_batch_size(config.batch_size(dataset_name, data.n_features_for_batch),
                                                     len(data.X["train"]), settings["min_steps"])
-        model = improvements.build_model(data.X["train"].shape[1], data.d_out, tokenizer=settings["tokenizer"],
-                                         periodic_sigma=settings["periodic_sigma"]).to(train.DEVICE)
+        hl_bins = settings["hl_gauss_bins"] if data.dataset.is_regression else 0
+        model = improvements.build_model(
+            data.X["train"].shape[1], hl_bins or data.d_out, tokenizer=settings["tokenizer"],
+            periodic_sigma=settings["periodic_sigma"],
+            bins=improvements.compute_bins(data.X["train"]) if settings["tokenizer"] == "ple" else None,
+        ).to(train.DEVICE)
         result = {"status": "success", **head, "max_train_rows": max_train_rows,
                   "n_parameters": sum(p.numel() for p in model.parameters()),
                   **train.fit(model, data, batch_size, settings["mix_type"], config.TRAINING["beta"],
                               max_epochs, patience, ema_decay=settings["ema_decay"], topk=TOPK,
                               c_mixup_bandwidth=settings["c_mixup_bandwidth"],
-                              weight_soup=settings["weight_soup"])}
+                              weight_soup=settings["weight_soup"], hl_gauss_bins=hl_bins)}
     except Exception as error:  # saved, so the run is retried next time
         result = {"status": "failed", **head, "error_type": type(error).__name__, "error": str(error)}
     finally:

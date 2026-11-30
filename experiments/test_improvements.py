@@ -220,6 +220,70 @@ def test_weight_soup_in_fit() -> None:
     assert abs(one["test_score_greedy_soup"] - one["test_score_at_best_validation"]) < 1e-6
 
 
+def test_piecewise_linear_encoding() -> None:
+    bins = [torch.tensor([0.0, 1.0, 2.0, 4.0]), torch.tensor([5.0]), torch.tensor([0.0, 1.0])]
+    encoding = improvements.PiecewiseLinearEncoding(bins)
+    x = torch.tensor([[-1.0, 5.0, -1.0], [0.5, 5.0, 0.5], [1.5, 5.0, 2.0], [3.0, 5.0, 0.0], [5.0, 5.0, 1.0]])
+    e = encoding(x)
+    assert tuple(e.shape) == (5, 3, 3)
+    expected = torch.tensor([[-1.0, 0, 0], [0.5, 0, 0], [1, 0.5, 0], [1, 1, 0.5], [1, 1, 1.5]])
+    assert torch.allclose(e[:, 0], expected)                # first bin open below, last open above
+    assert torch.equal(e[:, 1], torch.zeros(5, 3))          # constant feature: no encoding
+    assert torch.allclose(e[:, 2, 0], torch.tensor([-1.0, 0.5, 2.0, 0.0, 1.0]))  # one bin: linear
+    assert torch.equal(e[:, 2, 1:], torch.zeros(5, 2))      # padding
+    computed = improvements.compute_bins(torch.tensor([[0.0, 1.0], [1.0, 1.0], [2.0, 1.0], [3.0, 1.0]]), n_bins=3)
+    assert torch.allclose(computed[0], torch.tensor([0.0, 1.0, 2.0, 3.0])) and computed[1].tolist() == [1.0]
+    # quantiles that differ in float64 but not in float32 must not give a zero-width bin
+    close = torch.tensor([[1.0], [1.0 + 1e-12], [2.0]], dtype=torch.float64)
+    edges = improvements.compute_bins(close, n_bins=4)[0]
+    assert bool((edges[1:] - edges[:-1] > 0).all())
+
+
+def test_ple_model_starts_as_original() -> None:
+    torch.manual_seed(0)
+    X = torch.randn(30, N_FEATURES)
+    torch.manual_seed(1)
+    original = improvements.build_model(N_FEATURES, 1, **TINY).eval()
+    torch.manual_seed(1)
+    model = improvements.build_model(N_FEATURES, 1, tokenizer="ple", bins=improvements.compute_bins(X, 8),
+                                     **TINY).eval()
+    assert isinstance(model.tokenizer, improvements.PLETokenizer) and model.tokenizer.n_tokens == N_FEATURES
+    assert torch.allclose(model(X, None), original(X, None))  # zero-initialized PLE branch
+    model.train()
+    out, _, _ = model(X, None, mixup=True, beta=0.5, mtype="hidden_mix")
+    out.sum().backward()
+    assert model.tokenizer.weight.grad is not None and model.tokenizer.weight.grad.abs().sum() > 0
+
+
+def test_hl_gauss() -> None:
+    y_train = torch.linspace(-2, 2, 50)
+    hl = improvements.HLGauss(y_train, n_bins=51)
+    y = torch.tensor([-1.5, 0.0, 0.7])
+    target = hl.target(y)
+    assert tuple(target.shape) == (3, 51) and torch.allclose(target.sum(1), torch.ones(3))
+    assert torch.allclose(hl.predict(torch.log(target)), y, atol=1e-3)  # expected value of the target
+    logits = torch.zeros(3, 51, requires_grad=True)
+    loss = hl.loss(logits, y)
+    loss.backward()
+    assert loss > 0 and logits.grad is not None
+    assert hl.loss(torch.log(target.clamp_min(1e-12)), y) < hl.loss(torch.zeros(3, 51), y)  # lower at the target
+    lam = torch.tensor([1.0, 0.0, 0.5])
+    mixed = hl.loss(logits, y, lam, y.flip(0))
+    assert torch.isfinite(mixed)
+
+
+def test_hl_gauss_in_fit() -> None:
+    import data_utils
+    import train
+    data = data_utils.load_dataset("small", "bodyfat")
+    data.X["train"], data.y["train"] = data.X["train"][:48], data.y["train"][:48]
+    train.seed_everything(0)
+    model = improvements.build_model(data.X["train"].shape[1], 51, **TINY).to(train.DEVICE)
+    result = train.fit(model, data, 16, "hidden_mix", 0.5, max_epochs=3, patience=10, hl_gauss_bins=51, topk=2)
+    assert np.isfinite(result["test_score_at_best_validation"]) and result["test_score_at_best_validation"] < 0
+    assert np.isfinite(result["test_score_topk_ensemble"])
+
+
 if __name__ == "__main__":
     tests = [value for name, value in dict(globals()).items() if name.startswith("test_")]
     for test in tests:
