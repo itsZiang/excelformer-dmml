@@ -2,11 +2,10 @@
 # Compare ExcelFormer improvements with the original (ExcelFormer + Hid-Mix, default settings):
 # edit the settings below, then run  bash experiments/run_improve.sh
 
-# round 6 (default): sam = sharpness-aware minimization; val_loss_select = pick the epoch by validation
-# cross-entropy (from "rerun", a rerun of the original on the 17 classification datasets)
-# round 5: ple hl_gauss; round 4: soup_runs uniform_soup greedy_soup; round 3: cat_oof;
+# round 7 (default): Feat-Mix with GBDT teacher labels (fm_teacher, fm_teacher_res) vs the paper's feat_mix
+# round 6: sam val_loss_select; round 5: ple hl_gauss; round 4: soup_runs uniform_soup greedy_soup; round 3: cat_oof;
 # round 2: more_steps hybrid c_mixup; round 1: periodic feat_hid_mix ema topk
-CONFIGS="original topk sam sam+topk rerun val_loss_select"
+CONFIGS="original topk feat_mix fm_teacher fm_teacher_res feat_mix+topk fm_teacher+topk fm_teacher_res+topk"
 GROUP="small"                     # small | large | all
 SEEDS="42 20 31 53 64"
 MAX_EPOCHS=500

@@ -341,6 +341,53 @@ def test_sam_and_val_loss_in_fit() -> None:
     assert clf["test_score_at_best_val_loss"] == clf["history"][best]["test"]
 
 
+def test_teacher_targets() -> None:
+    torch.manual_seed(0)
+    X = torch.randn(80, 4)
+    y_reg = X[:, 0] * X[:, 1] + 0.1 * torch.randn(80)
+    y_bin = (X[:, 0] * X[:, 1] > 0).float()
+    x, shuffled = X[:6], torch.tensor([1, 2, 3, 4, 5, 0])
+    weights = torch.full((4,), 0.25)  # Feat-Mix lambda = share of (MI-weighted) features kept
+    for task, y in [("regression", y_reg), ("binclass", y_bin)]:
+        teacher = improvements.GBDTTeacher(X, y, task)
+        out = teacher(x)
+        assert tuple(out.shape) == (6,) and torch.isfinite(out).all()
+        if task == "binclass":
+            assert bool(((out >= 0) & (out <= 1)).all())
+        keep_all, keep_none = torch.ones(6, 4, dtype=torch.bool), torch.zeros(6, 4, dtype=torch.bool)
+        for masks, expected in [(keep_all, y[:6]), (keep_none, y[:6][shuffled])]:
+            lam = (weights * masks).sum(1)
+            residual = improvements.teacher_targets(teacher, "residual", x, masks, shuffled, lam, y[:6])
+            assert torch.allclose(residual, expected, atol=1e-5)  # nothing mixed: the true label
+        masks = torch.tensor([[True, False, True, False]] * 6)
+        lam = (weights * masks).sum(1)
+        label = improvements.teacher_targets(teacher, "label", x, masks, shuffled, lam, y[:6])
+        assert torch.allclose(label, teacher(torch.where(masks, x, x[shuffled])))
+        residual = improvements.teacher_targets(teacher, "residual", x, masks, shuffled, lam, y[:6])
+        linear = lam * y[:6] + (1 - lam) * y[:6][shuffled]
+        correction = label - (lam * teacher(x) + (1 - lam) * teacher(x[shuffled]))
+        expected = linear + correction
+        assert torch.allclose(residual, expected.clamp(0, 1) if task == "binclass" else expected, atol=1e-5)
+
+
+def test_teacher_in_fit() -> None:
+    import data_utils
+    import train
+    for name in ["bodyfat", "Real Estate DataSet"]:
+        data = data_utils.load_dataset("small", name)
+        data.X["train"], data.y["train"] = data.X["train"][:48], data.y["train"][:48]
+
+        def run(**kwargs) -> dict:
+            train.seed_everything(0)
+            model = improvements.build_model(data.X["train"].shape[1], data.d_out, **TINY).to(train.DEVICE)
+            return train.fit(model, data, 16, "feat_mix", 0.5, max_epochs=4, patience=10, **kwargs)
+
+        plain, label, residual = run(), run(mix_teacher="label"), run(mix_teacher="residual")
+        for r in (label, residual):
+            assert np.isfinite(r["test_score_at_best_validation"]) and r["mix_teacher"]
+            assert [h["loss"] for h in r["history"]] != [h["loss"] for h in plain["history"]]
+
+
 if __name__ == "__main__":
     tests = [value for name, value in dict(globals()).items() if name.startswith("test_")]
     for test in tests:

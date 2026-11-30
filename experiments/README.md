@@ -154,6 +154,19 @@ Kết quả vòng 5: `ple` an toàn (bộ tệ nhất −3.5%) và có vài gain
 
 Mọi run giờ đều ghi val loss của từng epoch (`history[].val_loss`) và `test_score_at_best_val_loss`. Khi không bật cải tiến nào, kết quả vẫn trùng khớp tuyệt đối với code trước đó (đã so trực tiếp với commit trước).
 
+Kết quả vòng 6: `sam` làm model gần như không học được (2/30 bộ; perturbation ρ = 0.05 lớn hơn mỗi bước Adam ở lr 1e-4 hàng trăm lần). `val_loss_select` không khác cách chọn của paper (10/6 bộ, p = 0.57) và thua top-k (p = 0.041).
+
+**Vòng 7 (mặc định của `run_improve.sh`): gán nhãn mẫu trộn bằng teacher.** Paper phê phán Mixup vì nội suy nhãn tuyến tính, nhưng Feat-Mix vẫn dùng `Λy₁ + (1−Λ)y₂`. Một GBDT teacher (`HistGradientBoosting` của sklearn, tham số mặc định, chỉ fit trên train) gán nhãn cho input đã trộn `x̃`. Chỉ Feat-Mix làm được điều này, vì nó trộn nguyên feature nên `x̃` là một input thật. Hid-Mix trộn chiều ẩn nên GBDT không chấm được. Vì vậy mốc so sánh trực tiếp là `feat_mix`.
+
+| config | thay đổi |
+|---|---|
+| `feat_mix` | Feat-Mix của paper (thay vì Hid-Mix), làm mốc cho hai config dưới |
+| `fm_teacher` | Nhãn của mẫu trộn = `T(x̃)` |
+| `fm_teacher_res` | `Λy₁ + (1−Λ)y₂ + [T(x̃) − (ΛT(x₁) + (1−Λ)T(x₂))]`: nội suy của paper cộng phần phi tuyến mà teacher ước lượng. Khi không có gì bị trộn thì đúng bằng nhãn thật |
+| `<config>+topk` | Cùng các run, báo cáo bằng top-5 ensemble |
+
+Chi phí: thời gian gần như không đổi (teacher fit một lần, dự đoán trên CPU cho mỗi batch).
+
 Tất cả đều không dùng các tuỳ chọn này nếu không bật: `train.py` khi chạy bình thường cho kết quả y hệt trước. Các thay đổi trong `train.py`:
 - vòng lặp train được tách thành `fit()`;
 - thêm mix type `feat_hid_mix`;

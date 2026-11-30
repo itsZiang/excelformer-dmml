@@ -44,6 +44,17 @@ Round 6:
    SAM default), then AdamW steps from w. Both passes use the same Hid-Mix and dropout draws.
 12. Model selection by validation loss (cross-entropy) instead of validation AUC: recorded in every
    run (train.fit), so it needs no training of its own. For regression the two choose the same epoch.
+
+Round 7:
+13. Teacher labels for Feat-Mix samples. The paper criticizes Mixup for interpolating labels
+   linearly, yet Feat-Mix does the same (lambda y1 + (1 - lambda) y2). A GBDT teacher
+   (sklearn HistGradientBoosting, default settings, fit on the training set) labels the mixed
+   input x~ instead. Feat-Mix swaps whole features, so x~ is a real input the teacher can score
+   (Hid-Mix mixes hidden dimensions, which a GBDT cannot score). Two variants:
+   "label":    target = T(x~)
+   "residual": target = lambda y1 + (1 - lambda) y2 + [T(x~) - (lambda T(x1) + (1 - lambda) T(x2))],
+               the paper's interpolation plus the teacher's estimate of its non-linear error; it is
+               exactly the true label when nothing is mixed.
 """
 from __future__ import annotations
 
@@ -383,3 +394,51 @@ def sam_step(model: nn.Module, optimizer: torch.optim.Optimizer, rho: float, clo
         for p, e in zip(params, perturbations):
             p.sub_(e)
     optimizer.step()
+
+
+# --------------------------------------------------------------------------- 13. teacher labels
+class GBDTTeacher:
+    """HistGradientBoosting with default settings, fit on the training set. Called on model inputs,
+    returns P(class 1) (binary), class probabilities (multiclass) or the standardized target."""
+
+    def __init__(self, X_train: Tensor, y_train: Tensor, task: str, seed: int = 0) -> None:
+        from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+        self.task = task
+        X, y = X_train.detach().cpu().numpy(), y_train.detach().cpu().numpy()
+        if task == "regression":
+            self.model = HistGradientBoostingRegressor(random_state=seed).fit(X, y)
+        else:
+            self.model = HistGradientBoostingClassifier(random_state=seed).fit(X, y.astype(np.int64))
+
+    def __call__(self, X: Tensor) -> Tensor:
+        X_np = X.detach().cpu().numpy()
+        if self.task == "regression":
+            out = self.model.predict(X_np)
+        elif self.task == "binclass":
+            out = self.model.predict_proba(X_np)[:, 1]
+        else:
+            out = self.model.predict_proba(X_np)
+        return torch.as_tensor(out, dtype=torch.float32, device=X.device)
+
+
+def teacher_targets(teacher: GBDTTeacher, mode: str, x: Tensor, masks: Tensor, shuffled: Tensor,
+                    lam: Tensor, y: Tensor, n_classes: int | None = None) -> Tensor:
+    """Soft targets for a Feat-Mix batch. masks (b, f): True = the feature is kept from x."""
+    x_mixed = torch.where(masks, x, x[shuffled])
+    t_mixed = teacher(x_mixed)
+    if mode == "label":
+        return t_mixed
+    if mode != "residual":
+        raise ValueError(f"teacher mode must be 'label' or 'residual', got {mode!r}")
+    y_shuffled = y[shuffled]
+    if teacher.task == "multiclass":
+        y, y_shuffled = F.one_hot(y.long(), n_classes).float(), F.one_hot(y_shuffled.long(), n_classes).float()
+        lam_ = lam[:, None]
+    else:
+        lam_ = lam
+    t_own, t_other = teacher(x), teacher(x[shuffled])
+    target = lam_ * y + (1 - lam_) * y_shuffled + t_mixed - (lam_ * t_own + (1 - lam_) * t_other)
+    if teacher.task == "multiclass":
+        target = target.clamp_min(0)
+        return target / target.sum(-1, keepdim=True).clamp_min(1e-12)
+    return target.clamp(0, 1) if teacher.task == "binclass" else target

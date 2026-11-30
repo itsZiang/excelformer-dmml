@@ -41,7 +41,8 @@ import train  # noqa: E402
 TOPK = 5  # every run also records the top-k checkpoint ensemble (no extra training)
 BASE = {"mix_type": "hidden_mix", "tokenizer": "glu", "periodic_sigma": 0.1, "ema_decay": 0.0,
         "min_steps": 1, "c_mixup_bandwidth": 0.0, "cat_encoding": "catboost",
-        "weight_soup": 0, "hl_gauss_bins": 0, "sam_rho": 0.0}
+        "weight_soup": 0, "hl_gauss_bins": 0, "sam_rho": 0.0,
+        "mix_teacher": ""}
 TOPK_SCORE = "test_score_topk_ensemble"
 CONFIGS: dict[str, dict] = {
     # name: training settings, or {"same_runs_as": other config} for a different score of the same runs;
@@ -81,11 +82,19 @@ CONFIGS: dict[str, dict] = {
     "sam+topk":       {"same_runs_as": "sam", "score": TOPK_SCORE},
     "rerun":          {**BASE, "tasks": ["binclass", "multiclass"]},
     "val_loss_select": {"same_runs_as": "rerun", "score": "test_score_at_best_val_loss"},
+    # round 7: GBDT teacher labels for Feat-Mix samples; feat_mix is the paper's Feat-Mix (reference)
+    "feat_mix":           {**BASE, "mix_type": "feat_mix"},
+    "fm_teacher":         {**BASE, "mix_type": "feat_mix", "mix_teacher": "label"},
+    "fm_teacher_res":     {**BASE, "mix_type": "feat_mix", "mix_teacher": "residual"},
+    "feat_mix+topk":       {"same_runs_as": "feat_mix", "score": TOPK_SCORE},
+    "fm_teacher+topk":     {"same_runs_as": "fm_teacher", "score": TOPK_SCORE},
+    "fm_teacher_res+topk": {"same_runs_as": "fm_teacher_res", "score": TOPK_SCORE},
     # 5 + 6 + 7 + top-k; run it once the single ones are known
     "round2":       {**BASE, "min_steps": 4, "tokenizer": "hybrid", "c_mixup_bandwidth": 0.5,
                      "score": TOPK_SCORE},
 }
-DEFAULT_CONFIGS = ["original", "topk", "sam", "sam+topk", "rerun", "val_loss_select"]
+DEFAULT_CONFIGS = ["original", "topk", "feat_mix", "fm_teacher", "fm_teacher_res",
+                   "feat_mix+topk", "fm_teacher+topk", "fm_teacher_res+topk"]
 DESCRIPTIONS = {
     "original": "ExcelFormer + Hid-Mix, default settings (reference)",
     "periodic": "periodic tokenizer (PLR embeddings, sigma 0.1, 48 frequencies) instead of the GLU tokenizer",
@@ -114,6 +123,12 @@ DESCRIPTIONS = {
     "sam+topk": f"sam, scored by the top-{TOPK} ensemble",
     "rerun": "rerun of the original on the classification datasets (records the validation loss)",
     "val_loss_select": "test score at the epoch with the lowest validation cross-entropy instead of best AUC",
+    "feat_mix": "the paper's Feat-Mix instead of Hid-Mix (reference for the teacher configs)",
+    "fm_teacher": "Feat-Mix, mixed samples labelled by a GBDT teacher (HistGradientBoosting, defaults)",
+    "fm_teacher_res": "Feat-Mix, linear label + the teacher's non-linear correction T(x~) - interpolated T",
+    "feat_mix+topk": f"feat_mix, scored by the top-{TOPK} ensemble",
+    "fm_teacher+topk": f"fm_teacher, scored by the top-{TOPK} ensemble",
+    "fm_teacher_res+topk": f"fm_teacher_res, scored by the top-{TOPK} ensemble",
 }
 REFERENCE = "original"
 
@@ -167,7 +182,7 @@ def improve_run(name: str, group: str, dataset_name: str, seed: int, max_epochs:
                               max_epochs, patience, ema_decay=settings["ema_decay"], topk=TOPK,
                               c_mixup_bandwidth=settings["c_mixup_bandwidth"],
                               weight_soup=settings["weight_soup"], hl_gauss_bins=hl_bins,
-                              sam_rho=settings["sam_rho"])}
+                              sam_rho=settings["sam_rho"], mix_teacher=settings["mix_teacher"])}
     except Exception as error:  # saved, so the run is retried next time
         result = {"status": "failed", **head, "error_type": type(error).__name__, "error": str(error)}
     finally:

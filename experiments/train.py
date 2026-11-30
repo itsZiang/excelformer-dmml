@@ -78,7 +78,7 @@ def build_optimizer(model: torch.nn.Module, lr: float) -> torch.optim.Optimizer:
 def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, mix_type: str,
         beta: float, max_epochs: int, patience: int, ema_decay: float = 0.0, topk: int = 0,
         c_mixup_bandwidth: float = 0.0, weight_soup: int = 0, hl_gauss_bins: int = 0,
-        sam_rho: float = 0.0) -> dict[str, Any]:
+        sam_rho: float = 0.0, mix_teacher: str = "") -> dict[str, Any]:
     """Train the model on data["train"] with early stopping on validation (the authors' loop).
 
     Returns the training part of a result record: test score at the best validation epoch, best
@@ -91,7 +91,8 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
       weight_soup > 0: also the scores of the uniform and greedy weight soups of the weight_soup best
       validation epochs (training itself is unchanged);
       hl_gauss_bins > 0: on regression, HL-Gauss loss (the model must output hl_gauss_bins logits);
-      sam_rho > 0: sharpness-aware minimization (Foret et al., ICLR 2021) around AdamW.
+      sam_rho > 0: sharpness-aware minimization (Foret et al., ICLR 2021) around AdamW;
+      mix_teacher "label" / "residual": Feat-Mix targets from a GBDT teacher (improvements.py, 13).
     Always recorded: the validation loss of every epoch, and the test score at the epoch with the
     lowest validation loss (selection by loss instead of by metric; training is unchanged).
     """
@@ -110,6 +111,8 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
     best_k = improvements.TopK(topk) if topk > 0 else None
     best_weights = improvements.TopKWeights(weight_soup) if weight_soup > 0 else None
     hl = improvements.HLGauss(y_train, hl_gauss_bins) if hl_gauss_bins > 0 and is_regression else None
+    task = "regression" if is_regression else "multiclass" if data.dataset.is_multiclass else "binclass"
+    teacher = improvements.GBDTTeacher(X_train, y_train, task) if mix_teacher else None
 
     @torch.inference_mode()
     def evaluate(eval_model: torch.nn.Module) -> tuple[float, float, np.ndarray]:
@@ -169,7 +172,14 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
                     # Feat-Mix: lambda = MI-weighted share of features kept; Hid-Mix / naive: the mix rate.
                     lam = (mi_weights * masks).sum(1) if batch_mix == "feat_mix" else masks
                     y_shuffled = y[torch.as_tensor(shuffled, device=DEVICE)]
-                    if hl is not None:  # improvement 10: mix the two target distributions
+                    if teacher is not None and batch_mix == "feat_mix":  # improvement 13: teacher targets
+                        target = improvements.teacher_targets(
+                            teacher, mix_teacher, x, masks, torch.as_tensor(shuffled, device=DEVICE), lam, y,
+                            data.d_out if task == "multiclass" else None)
+                        loss = (F.mse_loss(prediction, target) if is_regression else
+                                F.cross_entropy(prediction, target) if task == "multiclass" else
+                                F.binary_cross_entropy_with_logits(prediction, target))
+                    elif hl is not None:  # improvement 10: mix the two target distributions
                         loss = hl.loss(prediction, y, lam, y_shuffled)
                     elif is_regression:
                         loss = loss_fn(prediction, lam * y + (1 - lam) * y_shuffled)
@@ -223,7 +233,7 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
         "test_score_at_best_val_loss": test_at_best_val_loss,
         "best_val_loss": best_val_loss,
         "best_epoch_val_loss": best_epoch_val_loss,
-        "sam_rho": sam_rho,
+        "sam_rho": sam_rho, "mix_teacher": mix_teacher,
         **(best_k.scores(data) if best_k is not None else {}),
         **soups,
         "epochs": len(history), "seconds": time.time() - start_time,
