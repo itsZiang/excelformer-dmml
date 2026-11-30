@@ -4,13 +4,16 @@ No data augmentation. For every dataset of config.ABLATION_DATASETS, variant of
 config.ABLATION_VARIANTS (see ablation_model.py) and seed, one run writes
     results/ablation/<group>/<dataset>/<variant>/seed_<seed>.json
 with the same training as train.py (default ExcelFormer settings, patience 32, ...).
-Finished runs are skipped, so the same command resumes. At the end the summary
-(mean +- std over seeds, difference to the baseline, seeds better than the baseline) is written
-to results/ablation/summary.{md,csv,json}.
+Finished runs are skipped, so the same command resumes. At the end the summary is written to
+results/ablation/summary.{md,csv,json}: average rank of the variants across datasets (as in
+Table 4) with Friedman / Wilcoxon tests, and per dataset mean +- std over seeds, difference to
+the baseline and seeds better than the baseline. The main score is the test score at the best
+validation epoch (what the paper reports); the best validation score is shown for reference.
 
-    python experiments/ablation.py                                   # 4 datasets x 5 variants x 5 seeds
+    python experiments/ablation.py                                   # all datasets x 5 variants x 5 seeds
+    python experiments/ablation.py --group small                     # train only the small datasets
     python experiments/ablation.py --variants baseline glu spa_iai_glu
-    python experiments/ablation.py --summarize-only                  # only rebuild the summary
+    python experiments/ablation.py --summarize-only --ablation-dir temp   # only rebuild the summary
     python experiments/ablation.py --datasets boston_corrected --seeds 42 --max-epochs 2 \\
         --max-train-rows 128 --workers 1 --results /tmp/smoke         # quick check on a CPU
 """
@@ -39,8 +42,12 @@ from ablation_model import build_ablation_model  # noqa: E402
 COMPONENTS = ["spa", "iai", "glu"]
 
 
+ABLATION_DIR: Path | None = (Path(os.environ["EXCELFORMER_ABLATION_DIR"])  # --ablation-dir
+                             if os.environ.get("EXCELFORMER_ABLATION_DIR") else None)
+
+
 def ablation_dir() -> Path:
-    return config.RESULTS_DIR / "ablation"
+    return ABLATION_DIR or config.RESULTS_DIR / "ablation"
 
 
 def result_path(group: str, dataset: str, variant: str, seed: int) -> Path:
@@ -142,64 +149,136 @@ def run_all(jobs: list[tuple[str, str, str, int]], n_workers: int, **kwargs) -> 
 
 
 # --------------------------------------------------------------------------- summary
+# Two scores per run:
+#   test: test score at the epoch with the best validation score. This is what the paper reports
+#         (the authors' 'final'), and the main result here.
+#   val:  the best validation score itself. Only for reference: it is the maximum over epochs on
+#         the set that picks the epoch, so it is optimistic.
+SCORES = {"test": "test_score_at_best_validation", "val": "best_validation_score"}
+
+
 def _mean_std(values: list[float]) -> tuple[float, float]:
     mean = sum(values) / len(values)
     std = math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1)) if len(values) > 1 else 0.0
     return mean, std  # sample std (ddof = 1)
 
 
-def summarize(datasets: list[tuple[str, str]], variants: list[str]) -> dict:
-    """Per dataset: mean +- std of the test score at the best validation epoch, per variant,
-    and the comparison with the baseline (difference of means, seeds better than the baseline).
-    Regression is reported as RMSE (original units, lower is better), classification as AUC /
-    accuracy (higher is better)."""
-    order = [v for v in config.ABLATION_VARIANTS if v in variants]
-    summary: dict = {"datasets": [], "trend": {}}
-    for group, name in datasets:
-        per_variant: dict[str, dict[int, float]] = {}
-        metric = None
-        for variant in order:
-            scores = {}
-            for path in sorted((ablation_dir() / group / name / variant).glob("seed_*.json")):
-                record = read_record(path)
-                if record and record.get("status") == "success":
-                    metric = record["metric"]
-                    scores[int(record["seed"])] = float(record["test_score_at_best_validation"])
-            if scores:
-                per_variant[variant] = scores
-        if not per_variant:
-            continue
-        lower_is_better = metric == "neg_rmse"
-        sign = -1.0 if lower_is_better else 1.0  # neg_rmse -> RMSE
-        reported = {v: {s: sign * x for s, x in scores.items()} for v, scores in per_variant.items()}
-        base = reported.get("baseline")
-        rows = []
-        for variant, scores in reported.items():
+def _ranks(values: list[float], lower_is_better: bool) -> list[float]:
+    """Rank 1 = best; ties share the average rank (as in average-rank comparisons)."""
+    order = sorted(range(len(values)), key=lambda i: values[i] if lower_is_better else -values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = (i + j) / 2 + 1
+        i = j + 1
+    return ranks
+
+
+def _dataset_table(group: str, name: str, variants: list[str]) -> dict | None:
+    """Mean +- std per variant on one dataset, for the test and the validation score."""
+    runs: dict[str, dict[int, dict]] = {}
+    metric = None
+    for variant in variants:
+        for path in sorted((ablation_dir() / group / name / variant).glob("seed_*.json")):
+            record = read_record(path)
+            if record and record.get("status") == "success":
+                metric = record["metric"]
+                runs.setdefault(variant, {})[int(record["seed"])] = record
+    if not runs:
+        return None
+    lower_is_better = metric == "neg_rmse"
+    sign = -1.0 if lower_is_better else 1.0  # neg_rmse -> RMSE
+    rows = []
+    for variant, by_seed in runs.items():
+        row = {"variant": variant, **config.ABLATION_VARIANTS[variant], "n_seeds": len(by_seed)}
+        for key, field in SCORES.items():
+            scores = {seed: sign * float(r[field]) for seed, r in sorted(by_seed.items())}
             mean, std = _mean_std(list(scores.values()))
-            row = {"variant": variant, **config.ABLATION_VARIANTS[variant], "n_seeds": len(scores),
-                   "mean": mean, "std": std, "scores": {str(s): x for s, x in sorted(scores.items())},
-                   "delta_vs_baseline": None, "seeds_better_than_baseline": None, "better_than_baseline": None}
-            if base and variant != "baseline":
-                base_mean, _ = _mean_std(list(base.values()))
-                common = sorted(set(scores) & set(base))
-                better = [(scores[s] < base[s]) if lower_is_better else (scores[s] > base[s]) for s in common]
-                row["delta_vs_baseline"] = mean - base_mean
-                row["seeds_better_than_baseline"] = f"{sum(better)}/{len(common)}"
-                row["better_than_baseline"] = (mean < base_mean) if lower_is_better else (mean > base_mean)
-            rows.append(row)
-        summary["datasets"].append({
-            "group": group, "dataset": name,
+            row[key] = {"mean": mean, "std": std, "scores": {str(s): x for s, x in scores.items()}}
+        rows.append(row)
+    base = next((row for row in rows if row["variant"] == "baseline"), None)
+    for row in rows:
+        for key in SCORES:
+            part = row[key]
+            part.update(delta_vs_baseline=None, seeds_better_than_baseline=None, better_than_baseline=None)
+            if base is None or row is base:
+                continue
+            mine, theirs = part["scores"], base[key]["scores"]
+            common = sorted(set(mine) & set(theirs))
+            better = [(mine[s] < theirs[s]) if lower_is_better else (mine[s] > theirs[s]) for s in common]
+            part["delta_vs_baseline"] = part["mean"] - base[key]["mean"]
+            part["seeds_better_than_baseline"] = f"{sum(better)}/{len(common)}"
+            part["better_than_baseline"] = ((part["mean"] < base[key]["mean"]) if lower_is_better
+                                            else (part["mean"] > base[key]["mean"]))
+    for key in SCORES:  # rank of the variants on this dataset (by the mean over seeds)
+        for row, rank in zip(rows, _ranks([row[key]["mean"] for row in rows], lower_is_better)):
+            row[key]["rank"] = rank
+    return {"group": group, "dataset": name, "task": "regression" if lower_is_better else "binclass",
             "metric": "rmse" if lower_is_better else metric,
-            "direction": "lower is better" if lower_is_better else "higher is better",
-            "rows": rows,
-        })
-    for variant in order:
-        if variant == "baseline":
-            continue
-        flags = [row["better_than_baseline"] for part in summary["datasets"] for row in part["rows"]
-                 if row["variant"] == variant and row["better_than_baseline"] is not None]
-        if flags:
-            summary["trend"][variant] = {"better_than_baseline": sum(flags), "datasets": len(flags)}
+            "direction": "lower is better" if lower_is_better else "higher is better", "rows": rows}
+
+
+def _significance(tables: list[dict], variants: list[str], key: str) -> dict:
+    """Across datasets: Friedman test over all variants, Wilcoxon signed-rank of each variant vs. the
+    baseline on the relative improvement of the mean (scale-free, positive = better)."""
+    try:
+        from scipy.stats import friedmanchisquare, wilcoxon
+    except ImportError:
+        return {"note": "scipy not installed, no tests"}
+    means = [{row["variant"]: row[key]["mean"] for row in t["rows"]} for t in tables]
+    result: dict = {"friedman_p": None, "wilcoxon_p_vs_baseline": {}}
+    if len(variants) >= 3 and len(tables) >= 2:
+        try:
+            result["friedman_p"] = float(friedmanchisquare(*[[m[v] for m in means] for v in variants]).pvalue)
+        except ValueError:
+            pass
+    if "baseline" in variants:
+        for variant in variants:
+            if variant == "baseline":
+                continue
+            gains = []
+            for table, m in zip(tables, means):
+                gain = (m[variant] - m["baseline"]) / abs(m["baseline"])
+                gains.append(-gain if table["task"] == "regression" else gain)
+            try:
+                p = float(wilcoxon(gains).pvalue) if any(g != 0 for g in gains) else 1.0
+            except ValueError:
+                p = None
+            result["wilcoxon_p_vs_baseline"][variant] = p
+    return result
+
+
+def summarize(datasets: list[tuple[str, str]], variants: list[str]) -> dict:
+    """Per-dataset tables, average rank of the variants across datasets (paper Table 4) and tests."""
+    order = [v for v in config.ABLATION_VARIANTS if v in variants]
+    tables = [t for t in (_dataset_table(g, n, order) for g, n in datasets) if t]
+    summary: dict = {"variants": order, "datasets": tables, "ranking": {}}
+    complete = [t for t in tables if {row["variant"] for row in t["rows"]} == set(order)]
+    summary["datasets_in_ranking"] = [t["dataset"] for t in complete]
+    summary["datasets_missing_variants"] = [t["dataset"] for t in tables if t not in complete]
+    subsets = {"all": complete}
+    for field, value in [("group", "small"), ("group", "large"), ("task", "binclass"), ("task", "regression")]:
+        subsets[value] = [t for t in complete if t[field] == value]
+    for key in SCORES:
+        ranking = {}
+        for subset_name, subset in subsets.items():
+            if not subset:
+                continue
+            per_variant = {}
+            for variant in order:
+                ranks = [row[key]["rank"] for t in subset for row in t["rows"] if row["variant"] == variant]
+                mean, std = _mean_std(ranks)
+                wins = [row[key]["better_than_baseline"] for t in subset for row in t["rows"]
+                        if row["variant"] == variant and row[key]["better_than_baseline"] is not None]
+                per_variant[variant] = {"rank_mean": mean, "rank_std": std,
+                                        "better_than_baseline": f"{sum(wins)}/{len(wins)}" if wins else None}
+            ranking[subset_name] = {"n_datasets": len(subset), "variants": per_variant}
+        ranking["tests"] = _significance(complete, order, key) if complete else {}
+        summary["ranking"][key] = ranking
     return summary
 
 
@@ -207,34 +286,62 @@ def _fmt(value: float | None, metric: str, signed: bool = False) -> str:
     if value is None:
         return "-"
     if metric == "rmse":
-        text = f"{value:+.4g}" if signed else f"{value:.4g}"
-    else:
-        text = f"{value:+.4f}" if signed else f"{value:.4f}"
-    return text
+        return f"{value:+.4g}" if signed else f"{value:.4g}"
+    return f"{value:+.4f}" if signed else f"{value:.4f}"
+
+
+def _fmt_p(p: float | None) -> str:
+    return "-" if p is None else f"{p:.3f}"
 
 
 def to_markdown(summary: dict) -> str:
-    mark = {True: "✓", False: "✗"}
+    mark = {True: "✓", False: "✗", None: "-"}
+    order = summary["variants"]
     lines = ["# Ablation (paper Table 4): SPA / IAI / GLU, no data augmentation", "",
-             "Test score at the epoch with the best validation score, mean ± std (sample std) over seeds. "
-             "Δ = mean − baseline mean. 'seeds >' = seeds (same seed) where the variant beats the baseline.", ""]
+             "**test** = test score at the epoch with the best validation score (what the paper reports, the "
+             "main result). **val** = best validation score, for reference only (optimistic: it is the maximum "
+             "over epochs on the set that picks the epoch). Mean ± std (sample std) over seeds.", ""]
+    for key, title in [("test", "test"), ("val", "val, reference only")]:
+        ranking = summary["ranking"].get(key)
+        if not ranking or "all" not in ranking:
+            continue
+        subsets = [s for s in ["all", "small", "large", "binclass", "regression"] if s in ranking]
+        lines += [f"## Average rank of the variants ({title}; 1 = best, lower is better)", "",
+                  "Rank of the variants on each dataset by the mean over seeds, then averaged over datasets "
+                  "(± std over datasets), as in Table 4. Columns: dataset subsets (number of datasets).", "",
+                  "| variant | SPA | IAI | GLU | " + " | ".join(f"{s} ({ranking[s]['n_datasets']})" for s in subsets)
+                  + " | better than baseline (all) | Wilcoxon p vs baseline |",
+                  "|---|:-:|:-:|:-:|" + "---|" * len(subsets) + ":-:|:-:|"]
+        tests = ranking.get("tests", {})
+        for variant in order:
+            flags = " | ".join("✓" if config.ABLATION_VARIANTS[variant][c] else "" for c in COMPONENTS)
+            cells = " | ".join(f"{ranking[s]['variants'][variant]['rank_mean']:.2f} ± "
+                               f"{ranking[s]['variants'][variant]['rank_std']:.2f}" for s in subsets)
+            wins = ranking["all"]["variants"][variant]["better_than_baseline"] or "-"
+            p = tests.get("wilcoxon_p_vs_baseline", {}).get(variant)
+            lines.append(f"| {variant} | {flags} | {cells} | {wins} | {_fmt_p(p)} |")
+        lines += ["", f"Friedman test over all variants: p = {_fmt_p(tests.get('friedman_p'))}. "
+                  "Wilcoxon signed-rank over datasets on the relative improvement of the mean vs. the baseline. "
+                  "p < 0.05 means the difference is unlikely to be noise.", ""]
+    if summary["datasets_missing_variants"]:
+        lines += [f"Not in the ranking (some variants missing): {', '.join(summary['datasets_missing_variants'])}", ""]
+
+    lines += ["## Per dataset", "",
+              "Δ = mean − baseline mean. 'seeds >' = seeds (same seed) where the variant beats the baseline.", ""]
     for part in summary["datasets"]:
         metric = part["metric"]
-        lines += [f"## {part['dataset']} ({part['group']}, {metric.upper()}, {part['direction']})", "",
-                  "| variant | SPA | IAI | GLU | mean ± std | Δ vs baseline | seeds > baseline | better |",
-                  "|---|:-:|:-:|:-:|---|---|:-:|:-:|"]
+        lines += [f"### {part['dataset']} ({part['group']}, {metric.upper()}, {part['direction']})", "",
+                  "| variant | SPA | IAI | GLU | test mean ± std | Δ vs baseline | seeds > | better | rank "
+                  "| val mean ± std | val rank |",
+                  "|---|:-:|:-:|:-:|---|---|:-:|:-:|:-:|---|:-:|"]
         for row in part["rows"]:
+            t, v = row["test"], row["val"]
             flags = " | ".join("✓" if row[c] else "" for c in COMPONENTS)
-            seeds = row["seeds_better_than_baseline"] or "-"
-            better = "-" if row["better_than_baseline"] is None else mark[row["better_than_baseline"]]
-            lines.append(f"| {row['variant']} | {flags} | {_fmt(row['mean'], metric)} ± {_fmt(row['std'], metric)}"
-                         f" (n={row['n_seeds']}) | {_fmt(row['delta_vs_baseline'], metric, True)} | {seeds} | {better} |")
-        lines.append("")
-    if summary["trend"]:
-        lines += ["## Trend: datasets where the variant beats the baseline", "",
-                  "| variant | better than baseline |", "|---|:-:|"]
-        for variant, part in summary["trend"].items():
-            lines.append(f"| {variant} | {part['better_than_baseline']}/{part['datasets']} |")
+            lines.append(
+                f"| {row['variant']} | {flags} | {_fmt(t['mean'], metric)} ± {_fmt(t['std'], metric)} "
+                f"(n={row['n_seeds']}) | {_fmt(t['delta_vs_baseline'], metric, True)} | "
+                f"{t['seeds_better_than_baseline'] or '-'} | {mark[t['better_than_baseline']]} | {t['rank']:g} | "
+                f"{_fmt(v['mean'], metric)} ± {_fmt(v['std'], metric)} | {v['rank']:g} |")
         lines.append("")
     return "\n".join(lines)
 
@@ -246,14 +353,16 @@ def write_summary(datasets: list[tuple[str, str]], variants: list[str]) -> None:
     (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     with open(out / "summary.csv", "w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file)
-        writer.writerow(["group", "dataset", "metric", "variant", *COMPONENTS, "n_seeds", "mean", "std",
-                         "delta_vs_baseline", "seeds_better_than_baseline", "better_than_baseline"])
+        writer.writerow(["group", "dataset", "task", "metric", "variant", *COMPONENTS, "n_seeds",
+                         "test_mean", "test_std", "test_delta_vs_baseline", "test_seeds_better_than_baseline",
+                         "test_rank", "val_mean", "val_std", "val_rank"])
         for part in summary["datasets"]:
             for row in part["rows"]:
-                writer.writerow([part["group"], part["dataset"], part["metric"], row["variant"],
-                                 *(int(row[c]) for c in COMPONENTS), row["n_seeds"], row["mean"], row["std"],
-                                 row["delta_vs_baseline"], row["seeds_better_than_baseline"],
-                                 row["better_than_baseline"]])
+                t, v = row["test"], row["val"]
+                writer.writerow([part["group"], part["dataset"], part["task"], part["metric"], row["variant"],
+                                 *(int(row[c]) for c in COMPONENTS), row["n_seeds"],
+                                 t["mean"], t["std"], t["delta_vs_baseline"], t["seeds_better_than_baseline"],
+                                 t["rank"], v["mean"], v["std"], v["rank"]])
     markdown = to_markdown(summary)
     (out / "summary.md").write_text(markdown, encoding="utf-8")
     print("\n" + markdown)
@@ -266,8 +375,10 @@ def parse_args() -> argparse.Namespace:
                                      formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument("--variants", nargs="+", choices=list(config.ABLATION_VARIANTS),
                         default=config.ABLATION_DEFAULT_VARIANTS)
+    parser.add_argument("--group", choices=["small", "large", "all"], default="all",
+                        help="train only these datasets of config.ABLATION_DATASETS (the summary uses all)")
     parser.add_argument("--datasets", nargs="+", default=None,
-                        help="only these datasets of config.ABLATION_DATASETS (folder names)")
+                        help="train only these datasets of config.ABLATION_DATASETS (folder names)")
     parser.add_argument("--seeds", nargs="+", type=int, default=config.SEEDS)
     parser.add_argument("--workers", default="auto", help="runs trained at the same time; 'auto' or a number")
     parser.add_argument("--max-epochs", type=int, default=config.TRAINING["max_epochs"])
@@ -277,27 +388,35 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--artifacts", default=None, help=f"datasets folder [{config.ARTIFACTS_DIR}]")
     parser.add_argument("--results", default=None, help=f"results folder, ablation/ goes inside [{config.RESULTS_DIR}]")
     parser.add_argument("--cache", default=None, help=f"mutual-information cache [{config.CACHE_DIR}]")
+    parser.add_argument("--ablation-dir", default=None,
+                        help="folder of the ablation runs and summary [<results>/ablation]")
     parser.add_argument("--summarize-only", action="store_true", help="do not train, only write the summary")
     return parser.parse_args()
 
 
 def main() -> int:
+    global ABLATION_DIR
     args = parse_args()
     config.set_dirs(args.artifacts, args.results, args.cache)
+    if args.ablation_dir:
+        ABLATION_DIR = Path(args.ablation_dir).expanduser().resolve()
     datasets = config.ABLATION_DATASETS
     if args.datasets:
         unknown = sorted(set(args.datasets) - {name for _, name in datasets})
         if unknown:
             print(f"ERROR: not in config.ABLATION_DATASETS: {', '.join(unknown)}")
             return 2
-        datasets = [(g, n) for g, n in datasets if n in args.datasets]
+    to_train = [(g, n) for g, n in datasets
+                if (args.group == "all" or g == args.group) and (not args.datasets or n in args.datasets)]
 
     n_failed = 0
     if not args.summarize_only:
-        jobs, done = pending_runs(datasets, args.variants, args.seeds, args.max_train_rows)
+        if args.ablation_dir:  # the workers are separate processes: pass the folder on
+            os.environ["EXCELFORMER_ABLATION_DIR"] = str(ABLATION_DIR)
+        jobs, done = pending_runs(to_train, args.variants, args.seeds, args.max_train_rows)
         n_workers = train.default_workers() if args.workers == "auto" else max(1, int(args.workers))
         n_workers = min(n_workers, max(1, len(jobs)))
-        print(f"datasets {', '.join(n for _, n in datasets)} | variants {', '.join(args.variants)} | "
+        print(f"datasets {', '.join(n for _, n in to_train)} | variants {', '.join(args.variants)} | "
               f"seeds {args.seeds}")
         print(f"{done} runs already finished, {len(jobs)} to train with {n_workers} worker(s) on {train.DEVICE}"
               f"{f' x{torch.cuda.device_count()} GPUs' if torch.cuda.device_count() > 1 else ''}")
@@ -308,7 +427,7 @@ def main() -> int:
         if n_failed:
             print(f"{n_failed} run(s) failed (see 'error' in their seed_*.json); run the same command to retry.")
 
-    write_summary(datasets, args.variants)
+    write_summary(datasets, args.variants)  # every dataset that has results
     return 1 if n_failed else 0
 
 

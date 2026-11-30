@@ -83,14 +83,12 @@ Hoặc gọi thẳng `python experiments/train.py` với flag. Một số flag h
 
 ## Ablation SPA / IAI / GLU (Table 4 của paper)
 
-Paper so sánh các biến thể bằng average rank trên nhiều dataset. Ở đây không tính rank mà so sánh thẳng metric, **mean ± std qua 5 seed**, trên 4 dataset (`config.ABLATION_DATASETS`). Giống Table 4, **không dùng data augmentation**.
+Giống Table 4, phần này **không dùng data augmentation**. Rank trong Table 4 là rank **giữa các biến thể ablation với nhau** (1 = tốt nhất), lấy trung bình qua các dataset. Vì vậy chỉ cần chạy các biến thể là tính được, không cần chạy các phương pháp khác. Dataset nằm trong `config.ABLATION_DATASETS`:
 
-| Dataset | Loại | Metric |
-|---|---|---|
-| `MagicTelescope` | large, binary | AUC (cao hơn là tốt) |
-| `Ailerons` | large, regression | RMSE theo đơn vị gốc (thấp hơn là tốt) |
-| `Absenteeism at work` | small, binary | AUC |
-| `boston_corrected` | small, regression | RMSE |
+- 2 bộ large: `MagicTelescope` (binary), `Ailerons` (regression).
+- 15 bộ small: 8 binary, 7 regression. Đây là các bộ chưa bão hoà điểm (AUC < 0.98 trong paper), có ít nhất 150 dòng train và ít nhất 5 feature.
+
+Metric: AUC cho binary (cao hơn là tốt), RMSE theo đơn vị gốc cho regression (thấp hơn là tốt).
 
 **Baseline** theo paper (Sec. 6.4): ExcelFormer với self-attention thường, khởi tạo Kaiming bình thường, FFN dạng MLP thường. Mỗi thành phần được bật/tắt như sau (code ở `ablation_model.py`):
 
@@ -104,31 +102,37 @@ Phần còn lại giống nhau ở mọi biến thể: tokenizer GLU, head, ti�
 
 Các biến thể (`config.ABLATION_VARIANTS`): `baseline`, `iai`, `spa`, `spa_iai`, `spa_iai_glu` (mặc định), và thêm `glu` (baseline + GLU, dòng thứ 5 của Table 4).
 
+### Điểm dùng để so sánh
+
+- **test** (kết quả chính): điểm test tại epoch có validation tốt nhất. Đây đúng là con số tác giả báo cáo (`final` trong `run_default_config_excel.py`). Validation chỉ dùng để chọn epoch.
+- **val** (chỉ để tham khảo): điểm validation tốt nhất. Con số này lạc quan, vì là giá trị lớn nhất qua các epoch đo trên chính tập dùng để chọn epoch.
+
 ### Chạy trên Colab
 
 ```bash
 cd <thư mục chứa ExcelFormer/ và experiments/>
 pip install -q category_encoders tomli tomli_w
 python experiments/test_ablation.py           # kiểm tra model, vài giây
-bash experiments/run_ablation.sh              # sửa VARIANTS / SEEDS / ... ở đầu file nếu cần
+bash experiments/run_ablation.sh              # mặc định GROUP="small"; sửa GROUP / VARIANTS / SEEDS ở đầu file
 ```
 
 Hoặc gọi thẳng `python experiments/ablation.py` với các flag:
+- `--group small|large|all`
 - `--variants ...`
 - `--datasets ...`
 - `--seeds ...`
 - `--workers ...`
-- `--results DIR`
+- `--results DIR` hoặc `--ablation-dir DIR`
 - `--max-train-rows N`: chỉ dùng để chạy thử.
 
-Chạy thử nhanh: `python experiments/ablation.py --datasets boston_corrected --seeds 42 --max-epochs 2 --workers 1 --results /tmp/abl_smoke`.
+`--group` chỉ giới hạn những gì được train; bảng tổng hợp luôn dùng mọi dataset đã có kết quả.
 
 - **Resume:** run nào đã có `seed_*.json` thành công thì được bỏ qua. Bị ngắt thì chạy lại đúng lệnh cũ.
-- **Kết quả từng run:** `results/ablation/<group>/<dataset>/<variant>/seed_<seed>.json`, có cùng các trường như của `train.py`.
-- **Bảng tổng hợp:** `results/ablation/summary.md` (kèm `.csv` và `.json`). Mỗi dataset một bảng gồm:
-  - mean ± std;
-  - Δ so với baseline;
-  - số seed tốt hơn baseline (so cùng seed);
-  - ✓/✗ cho biết mean có tốt hơn baseline không.
-
-  Cuối file là bảng xu hướng: mỗi biến thể tốt hơn baseline trên mấy/4 dataset. Muốn tạo lại bảng mà không train thì chạy `python experiments/ablation.py --summarize-only`.
+- **Kết quả từng run:** `results/ablation/<group>/<dataset>/<variant>/seed_<seed>.json`.
+- **Gộp kết quả từ nhiều lần chạy:** chép các thư mục `large/` và `small/` vào cùng một chỗ, rồi chạy `python experiments/ablation.py --summarize-only --ablation-dir <thư mục>` để tạo lại bảng.
+- **Bảng tổng hợp:** `summary.md` (kèm `.csv` và `.json`), gồm:
+  - **average rank ± std** của các biến thể, tính trên tất cả dataset và tách theo small/large, binary/regression. Có bảng cho test và bảng cho val;
+  - số dataset mà mỗi biến thể tốt hơn baseline;
+  - **Wilcoxon p** khi so từng biến thể với baseline qua các dataset, tính trên mức cải thiện tương đối của mean;
+  - **Friedman p** cho cả nhóm biến thể;
+  - mỗi dataset một bảng chi tiết: mean ± std, Δ so với baseline, số seed tốt hơn baseline, rank, và val.

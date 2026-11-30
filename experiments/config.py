@@ -147,10 +147,24 @@ ABLATION_VARIANTS = {
     "spa_iai_glu": {"spa": True,  "iai": True,  "glu": True},
 }
 ABLATION_DEFAULT_VARIANTS = ["baseline", "iai", "spa", "spa_iai", "spa_iai_glu"]
-# One dataset per kind: (group, folder name)
+# (group, folder name). The 2 large ones plus small ones that are not saturated (AUC < 0.98 in the
+# paper), not tiny (>= 150 training rows) and have >= 5 features, so that SPA has something to mask.
 ABLATION_DATASETS = [
-    ("large", "MagicTelescope"),       # binary classification, 10 features
-    ("large", "Ailerons"),             # regression, 33 features
-    ("small", "Absenteeism at work"),  # binary classification, 20 features
-    ("small", "boston_corrected"),     # regression, 19 features
+    ("large", "MagicTelescope"),                   # binary, 10 features
+    ("large", "Ailerons"),                         # regression, 33 features
+    ("small", "Absenteeism at work"),              # binary, 20 features
+    ("small", "Climate Model Simulation Crashes"), # binary, 19
+    ("small", "Parkinson Dataset"),                # binary, 46
+    ("small", "QSAR Bioconcentration classes"),    # binary, 11
+    ("small", "Z-Alizadeh Sani"),                  # binary, 54
+    ("small", "Real Estate DataSet"),              # binary, 13
+    ("small", "Indian-Liver-Patient-Patient"),     # binary, 11
+    ("small", "hungarian"),                        # binary, 13
+    ("small", "boston_corrected"),                 # regression, 19
+    ("small", "cps_85_wages"),                     # regression, 10
+    ("small", "rmftsa_ladata"),                    # regression, 10
+    ("small", "strikes"),                          # regression, 6
+    ("small", "weather_ankara"),                   # regression, 9
+    ("small", "yacht_hydrodynamics"),              # regression, 6
+    ("small", "bodyfat"),                          # regression, 14
 ]
