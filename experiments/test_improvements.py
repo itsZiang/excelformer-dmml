@@ -88,6 +88,65 @@ def test_topk_keeps_best() -> None:
     assert [item[1] for item in top.items] == [2, 4]  # best two; on ties the earlier epoch first
 
 
+def test_hybrid_tokenizer() -> None:
+    torch.manual_seed(0)
+    glu_model = improvements.build_model(N_FEATURES, 1, tokenizer="glu", **TINY)
+    torch.manual_seed(0)
+    model = improvements.build_model(N_FEATURES, 1, tokenizer="hybrid", periodic_frequencies=6, **TINY)
+    tokenizer = model.tokenizer
+    assert isinstance(tokenizer, improvements.HybridTokenizer) and tokenizer.n_tokens == N_FEATURES
+    # the GLU part is the original tokenizer, same initialization
+    assert all(torch.equal(a, b) for a, b in zip(tokenizer.glu.parameters(), glu_model.tokenizer.parameters()))
+    # one linear layer shared by all features: 2 * 6 * D + D parameters, plus N_FEATURES * 6 frequencies
+    extra = sum(p.numel() for p in model.parameters()) - sum(p.numel() for p in glu_model.parameters())
+    assert extra == 2 * 6 * D + D + N_FEATURES * 6
+    x = torch.randn(BATCH, N_FEATURES)
+    with torch.no_grad():
+        tokenizer.linear.weight.zero_()
+        tokenizer.linear.bias.zero_()
+    assert torch.allclose(tokenizer(x), glu_model.tokenizer(x))  # periodic branch off -> GLU tokens
+    with torch.no_grad():
+        tokenizer.linear.bias.fill_(1.0)
+    assert torch.allclose(tokenizer(x), glu_model.tokenizer(x) + 1.0)
+    out, _, _ = model(x, None, mixup=True, beta=0.5, mtype="hidden_mix")
+    out.sum().backward()
+    assert tokenizer.linear.weight.grad is not None and tokenizer.glu.weight.grad is not None
+
+
+def test_capped_batch_size() -> None:
+    assert improvements.capped_batch_size(512, 300, 1) == 512
+    assert improvements.capped_batch_size(512, 300, 4) == 75           # ceil(300 / 4)
+    assert improvements.capped_batch_size(512, 301, 4) == 76           # still 4 steps: 76 76 76 73
+    assert improvements.capped_batch_size(128, 5000, 4) == 128         # already many steps
+    for n in [61, 64, 100, 196, 640]:
+        b = improvements.capped_batch_size(512, n, 4)
+        assert -(-n // b) >= 4
+
+
+def test_c_mixup_partners() -> None:
+    torch.manual_seed(0)
+    y = torch.tensor([0.0, 0.05, 3.0, 3.05, -3.0, -3.05])
+    counts = torch.zeros(6, 6)
+    for _ in range(200):
+        partners = improvements.c_mixup_partners(y, bandwidth=0.5)
+        counts[torch.arange(6), partners] += 1
+    assert counts.diagonal().sum() == 0                                # never itself
+    assert (counts.argmax(1) == torch.tensor([1, 0, 3, 2, 5, 4])).all()  # the closest label
+    assert improvements.c_mixup_partners(torch.tensor([1.0]), 0.5).tolist() == [0]
+
+
+def test_hidden_mix_forward_matches_authors_hid_mix() -> None:
+    torch.manual_seed(0)
+    model = improvements.build_model(N_FEATURES, 1, **TINY).eval()  # eval: no dropout randomness
+    x = torch.randn(BATCH, N_FEATURES)
+    torch.manual_seed(1)
+    expected, lam, shuffled = model(x, None, mixup=True, beta=0.5, mtype="hidden_mix")
+    torch.manual_seed(1)  # same Beta and mask draws; partners = the authors' permutation
+    ours, our_lam, partners = improvements.hidden_mix_forward(model, x, 0.5, shuffled)
+    assert torch.equal(partners, shuffled) and torch.allclose(lam, our_lam) and torch.allclose(ours, expected)
+    assert not model.tokenizer._forward_hooks  # the hook is removed
+
+
 if __name__ == "__main__":
     tests = [value for name, value in dict(globals()).items() if name.startswith("test_")]
     for test in tests:

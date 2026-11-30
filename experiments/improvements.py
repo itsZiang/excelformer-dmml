@@ -8,6 +8,18 @@
    warmed up at the start). The EMA model is evaluated, picks the best epoch and is reported.
 4. Top-k checkpoint ensemble: the predictions of the k epochs with the best validation score are
    averaged (probabilities for classification, values for regression). Costs no extra training.
+
+Second round, aimed at what the first round showed (on the small datasets one epoch is often a
+single optimizer step, so a run takes only ~45 Adam steps before its best epoch):
+5. More steps per epoch: the batch size is capped at ceil(n_train / min_steps), so every epoch has at
+   least min_steps optimizer steps (and the 32-epoch patience covers min_steps times more steps).
+6. Hybrid tokenizer: the GLU tokenizer plus a periodic branch with one linear layer shared by all
+   features ("PLR-lite", Gorishniy et al. 2022 / TabM 2025). Keeps the GLU tokens and the parameter
+   count close to the original, unlike the per-feature periodic tokenizer (1.5M parameters on 62
+   features, which collapsed on datasets with ~60 training rows).
+7. C-Mixup for regression (Yao et al., NeurIPS 2022, "C-Mixup: Improving Generalization in
+   Regression"): Hid-Mix partners are drawn with probability ~ exp(-(y_i - y_j)^2 / (2 bw^2)) instead
+   of uniformly, so mixed labels stay plausible. Classification is unchanged.
 """
 from __future__ import annotations
 
@@ -25,7 +37,7 @@ import config
 import data_utils  # noqa: F401  (puts ExcelFormer/ on sys.path)
 from bin import ExcelFormer  # noqa: E402
 
-TOKENIZERS = ("glu", "periodic")
+TOKENIZERS = ("glu", "periodic", "hybrid")
 
 
 # --------------------------------------------------------------------------- 1. periodic tokenizer
@@ -52,15 +64,39 @@ class PeriodicTokenizer(nn.Module):
         return F.relu(torch.einsum("bfk,fkd->bfd", v, self.weight) + self.bias[None])  # b f d
 
 
+class HybridTokenizer(nn.Module):
+    """token_i = GLU_i(x_i) + ReLU(W [cos(2 pi c_i x_i), sin(2 pi c_i x_i)] + b), W shared by all features."""
+
+    def __init__(self, glu: nn.Module, n_features: int, d_token: int, n_frequencies: int = 48,
+                 sigma: float = 0.1) -> None:
+        super().__init__()
+        self.glu = glu
+        self.frequencies = nn.Parameter(torch.randn(n_features, n_frequencies) * sigma)
+        self.linear = nn.Linear(2 * n_frequencies, d_token)
+
+    @property
+    def n_tokens(self) -> int:
+        return len(self.frequencies)
+
+    def forward(self, x_num: Tensor) -> Tensor:
+        v = 2 * math.pi * self.frequencies[None] * x_num[:, :, None]       # b f k
+        periodic = F.relu(self.linear(torch.cat([torch.cos(v), torch.sin(v)], dim=-1)))  # b f d
+        return self.glu(x_num) + periodic
+
+
 def build_model(n_features: int, d_out: int, tokenizer: str = "glu", periodic_sigma: float = 0.1,
                 periodic_frequencies: int = 48, **overrides) -> ExcelFormer:
-    """The authors' ExcelFormer with the default settings; tokenizer 'periodic' swaps the tokenizer."""
+    """The authors' ExcelFormer with the default settings; tokenizer 'periodic' swaps the tokenizer,
+    'hybrid' adds a shared periodic branch to the GLU tokenizer."""
     if tokenizer not in TOKENIZERS:
         raise ValueError(f"tokenizer must be one of {TOKENIZERS}, got {tokenizer!r}")
     model = ExcelFormer(d_numerical=n_features, d_out=d_out, categories=None, **{**config.MODEL, **overrides})
     if tokenizer == "periodic":
         model.tokenizer = PeriodicTokenizer(n_features, model.head.in_features, periodic_frequencies,
                                             periodic_sigma)
+    elif tokenizer == "hybrid":
+        model.tokenizer = HybridTokenizer(model.tokenizer, n_features, model.head.in_features,
+                                          periodic_frequencies, periodic_sigma)
     return model
 
 
@@ -119,3 +155,45 @@ class TopK:
         return {"topk": self.k, "topk_epochs": [item[1] for item in self.items],
                 "val_score_topk_ensemble": data_utils.score(data, "val", val),
                 "test_score_topk_ensemble": data_utils.score(data, "test", test)}
+
+
+# --------------------------------------------------------------------------- 5. more steps per epoch
+def capped_batch_size(batch_size: int, n_train: int, min_steps: int) -> int:
+    """Largest batch size <= batch_size that still gives min_steps optimizer steps per epoch."""
+    if min_steps <= 1:
+        return batch_size
+    return max(1, min(batch_size, math.ceil(n_train / min_steps)))
+
+
+# --------------------------------------------------------------------------- 7. C-Mixup
+def c_mixup_partners(y: Tensor, bandwidth: float) -> Tensor:
+    """For every sample i, a partner j != i drawn with probability ~ exp(-(y_i - y_j)^2 / (2 bw^2))."""
+    b = len(y)
+    if b == 1:
+        return torch.zeros(1, dtype=torch.long, device=y.device)
+    distance = (y[:, None] - y[None, :]).float() ** 2
+    weights = torch.exp(-distance / (2 * bandwidth ** 2))
+    weights.fill_diagonal_(0)
+    weights = weights + 1e-12 * (1 - torch.eye(b, device=y.device))  # never an all-zero row
+    return torch.multinomial(weights, 1).squeeze(1)
+
+
+def hidden_mix_forward(model: nn.Module, x: Tensor, beta: float, partners: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+    """The authors' Hid-Mix (lib.batch_dim_shuffle) with given partners instead of a random permutation:
+    every embedding dimension is kept with probability lam ~ Beta(beta, beta), else taken from the partner.
+    Returns (prediction, lam, partners) like model(x, None, mixup=True, mtype="hidden_mix")."""
+    b = len(x)
+    rates = torch.distributions.Beta(torch.full((b, 1), float(beta), device=x.device),
+                                     torch.full((b, 1), float(beta), device=x.device),
+                                     validate_args=False).sample()  # b 1
+
+    def mix(module: nn.Module, inputs: tuple, tokens: Tensor) -> Tensor:
+        keep = torch.rand(b, tokens.shape[-1], device=x.device) < rates   # b d
+        return torch.where(keep.unsqueeze(1), tokens, tokens[partners])
+
+    handle = model.tokenizer.register_forward_hook(mix)
+    try:
+        prediction = model(x, None)
+    finally:
+        handle.remove()
+    return prediction, rates[:, 0].float(), partners

@@ -39,19 +39,33 @@ import improvements  # noqa: E402
 import train  # noqa: E402
 
 TOPK = 5  # every run also records the top-k checkpoint ensemble (no extra training)
-BASE = {"mix_type": "hidden_mix", "tokenizer": "glu", "periodic_sigma": 0.1, "ema_decay": 0.0}
+BASE = {"mix_type": "hidden_mix", "tokenizer": "glu", "periodic_sigma": 0.1, "ema_decay": 0.0,
+        "min_steps": 1, "c_mixup_bandwidth": 0.0}
+TOPK_SCORE = "test_score_topk_ensemble"
 CONFIGS: dict[str, dict] = {
-    # name: training settings, or {"same_runs_as": other config} for a different score of the same runs
+    # name: training settings, or {"same_runs_as": other config} for a different score of the same runs;
+    # "tasks" limits a config to some task types (the others would be identical to the original)
     "original":     dict(BASE),                                      # ExcelFormer + Hid-Mix, default
+    # round 1
     "periodic":     {**BASE, "tokenizer": "periodic"},               # 1. periodic tokenizer
     "feat_hid_mix": {**BASE, "mix_type": "feat_hid_mix"},            # 2. Feat-Mix or Hid-Mix per batch
     "ema":          {**BASE, "ema_decay": 0.9},                      # 3. EMA of the weights
-    "topk":         {"same_runs_as": "original"},                    # 4. top-5 checkpoint ensemble
-    # all four together; run it with --configs combined once the single ones are known
+    "topk":         {"same_runs_as": "original", "score": TOPK_SCORE},  # 4. top-5 checkpoint ensemble
     "combined":     {**BASE, "tokenizer": "periodic", "mix_type": "feat_hid_mix", "ema_decay": 0.9,
-                     "score": "test_score_topk_ensemble"},
+                     "score": TOPK_SCORE},
+    # round 2
+    "more_steps":   {**BASE, "min_steps": 4},                        # 5. >= 4 optimizer steps per epoch
+    "hybrid":       {**BASE, "tokenizer": "hybrid"},                 # 6. GLU + shared periodic tokenizer
+    "c_mixup":      {**BASE, "c_mixup_bandwidth": 0.5, "tasks": ["regression"]},  # 7. C-Mixup
+    "more_steps+topk": {"same_runs_as": "more_steps", "score": TOPK_SCORE},
+    "hybrid+topk":     {"same_runs_as": "hybrid", "score": TOPK_SCORE},
+    "c_mixup+topk":    {"same_runs_as": "c_mixup", "score": TOPK_SCORE},
+    # 5 + 6 + 7 + top-k; run it once the single ones are known
+    "round2":       {**BASE, "min_steps": 4, "tokenizer": "hybrid", "c_mixup_bandwidth": 0.5,
+                     "score": TOPK_SCORE},
 }
-DEFAULT_CONFIGS = ["original", "periodic", "feat_hid_mix", "ema", "topk"]
+DEFAULT_CONFIGS = ["original", "topk", "more_steps", "hybrid", "c_mixup",
+                   "more_steps+topk", "hybrid+topk", "c_mixup+topk"]
 DESCRIPTIONS = {
     "original": "ExcelFormer + Hid-Mix, default settings (reference)",
     "periodic": "periodic tokenizer (PLR embeddings, sigma 0.1, 48 frequencies) instead of the GLU tokenizer",
@@ -59,6 +73,13 @@ DESCRIPTIONS = {
     "ema": "EMA of the weights (decay 0.9, per epoch) evaluated and reported",
     "topk": f"average prediction of the {TOPK} best-validation epochs (same runs as original)",
     "combined": "periodic + feat_hid_mix + ema + top-k ensemble",
+    "more_steps": "batch size capped so every epoch has >= 4 optimizer steps",
+    "hybrid": "GLU tokenizer + periodic branch with one linear layer shared by all features",
+    "c_mixup": "C-Mixup: Hid-Mix partners drawn by label distance (bandwidth 0.5 std), regression only",
+    "more_steps+topk": f"more_steps, scored by the top-{TOPK} ensemble",
+    "hybrid+topk": f"hybrid, scored by the top-{TOPK} ensemble",
+    "c_mixup+topk": f"c_mixup, scored by the top-{TOPK} ensemble",
+    "round2": f"more_steps + hybrid + c_mixup, scored by the top-{TOPK} ensemble",
 }
 REFERENCE = "original"
 
@@ -73,9 +94,12 @@ def training_config(name: str) -> str:
 
 
 def score_field(name: str) -> str:
-    if name == "topk":
-        return "test_score_topk_ensemble"
     return CONFIGS[name].get("score", "test_score_at_best_validation")
+
+
+def runs_on(name: str, group: str, dataset: str) -> bool:
+    tasks = CONFIGS[training_config(name)].get("tasks")
+    return tasks is None or data_utils.read_info(group, dataset)["task_type"] in tasks
 
 
 def result_path(name: str, group: str, dataset: str, seed: int) -> Path:
@@ -85,7 +109,7 @@ def result_path(name: str, group: str, dataset: str, seed: int) -> Path:
 # --------------------------------------------------------------------------- one run
 def improve_run(name: str, group: str, dataset_name: str, seed: int, max_epochs: int, patience: int,
                 max_train_rows: int | None = None) -> dict[str, Any]:
-    settings = {k: v for k, v in CONFIGS[name].items() if k != "score"}
+    settings = {**BASE, **{k: v for k, v in CONFIGS[name].items() if k not in ("score", "tasks")}}
     model = None
     head = {"config": name, "group": group, "dataset": dataset_name, "seed": seed, **settings}
     try:
@@ -93,13 +117,15 @@ def improve_run(name: str, group: str, dataset_name: str, seed: int, max_epochs:
         data = data_utils.load_dataset(group, dataset_name)
         if max_train_rows:  # debugging only: a smaller training set
             data.X["train"], data.y["train"] = data.X["train"][:max_train_rows], data.y["train"][:max_train_rows]
-        batch_size = config.batch_size(dataset_name, data.n_features_for_batch)
+        batch_size = improvements.capped_batch_size(config.batch_size(dataset_name, data.n_features_for_batch),
+                                                    len(data.X["train"]), settings["min_steps"])
         model = improvements.build_model(data.X["train"].shape[1], data.d_out, tokenizer=settings["tokenizer"],
                                          periodic_sigma=settings["periodic_sigma"]).to(train.DEVICE)
         result = {"status": "success", **head, "max_train_rows": max_train_rows,
                   "n_parameters": sum(p.numel() for p in model.parameters()),
                   **train.fit(model, data, batch_size, settings["mix_type"], config.TRAINING["beta"],
-                              max_epochs, patience, ema_decay=settings["ema_decay"], topk=TOPK)}
+                              max_epochs, patience, ema_decay=settings["ema_decay"], topk=TOPK,
+                              c_mixup_bandwidth=settings["c_mixup_bandwidth"])}
     except Exception as error:  # saved, so the run is retried next time
         result = {"status": "failed", **head, "error_type": type(error).__name__, "error": str(error)}
     finally:
@@ -128,6 +154,8 @@ def pending_runs(names: list[str], datasets: list[tuple[str, str]], seeds: list[
         if not (data_utils.dataset_dir(group, dataset) / "info.json").exists():
             raise FileNotFoundError(f"dataset folder missing: {data_utils.dataset_dir(group, dataset)}")
         for name in to_train:
+            if not runs_on(name, group, dataset):
+                continue
             for seed in seeds:
                 record = read_record(result_path(name, group, dataset, seed))
                 if record and record.get("status") == "success" and record.get("max_train_rows") == max_train_rows:
@@ -226,12 +254,19 @@ def summarize(names: list[str], datasets: list[tuple[str, str]]) -> dict:
                    "mean_relative_improvement": sum(gains) / len(gains),
                    "median_relative_improvement": sorted(gains)[len(gains) // 2] if len(gains) % 2 else
                    sum(sorted(gains)[len(gains) // 2 - 1:len(gains) // 2 + 1]) / 2,
+                   "n_worse": sum(g < 0 for g in gains), "worst": min(gains),
                    "n_std_smaller": sum(row["std"] < row["reference_std"] for row in rows),
-                   "wilcoxon_p": None}
+                   "wilcoxon_p": None, "sign_test_p": None, "std_wilcoxon_p": None}
         try:
-            from scipy.stats import wilcoxon
+            from scipy.stats import binomtest, wilcoxon
             if any(g != 0 for g in gains) and len(gains) > 1:
                 overall["wilcoxon_p"] = float(wilcoxon(gains).pvalue)
+            n_better, n_worse = overall["n_improved"], overall["n_worse"]
+            if n_better + n_worse:
+                overall["sign_test_p"] = float(binomtest(n_better, n_better + n_worse, 0.5).pvalue)
+            log_ratios = [math.log(r["std"] / r["reference_std"]) for r in rows if r["std"] > 0 and r["reference_std"] > 0]
+            if len(log_ratios) > 1 and any(v != 0 for v in log_ratios):
+                overall["std_wilcoxon_p"] = float(wilcoxon(log_ratios).pvalue)
         except (ImportError, ValueError):
             pass
         summary["configs"][name] = {"description": DESCRIPTIONS.get(name, name), "overall": overall, "rows": rows}
@@ -250,16 +285,22 @@ def to_markdown(summary: dict) -> str:
              "validation score (as in the paper), mean ± std over seeds. AUC / accuracy: higher is better; "
              "RMSE (original units): lower is better. Relative improvement > 0 means better.", "",
              "## Overview", "",
-             "| config | change | improved datasets | mean rel. improvement | median | std smaller | Wilcoxon p |",
-             "|---|---|:-:|:-:|:-:|:-:|:-:|"]
+             "| config | change | improved / worse | mean rel. improvement | median | worst | Wilcoxon p | "
+             "sign test p | std smaller | std Wilcoxon p |",
+             "|---|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|"]
     for name, part in summary["configs"].items():
         o = part["overall"]
-        p = "-" if o["wilcoxon_p"] is None else f"{o['wilcoxon_p']:.3f}"
-        lines.append(f"| {name} | {part['description']} | {o['n_improved']}/{o['n_datasets']} | "
-                     f"{o['mean_relative_improvement']:+.2%} | {o['median_relative_improvement']:+.2%} | "
-                     f"{o['n_std_smaller']}/{o['n_datasets']} | {p} |")
-    lines += ["", "Wilcoxon signed-rank test over datasets on the relative improvement: p < 0.05 means the "
-              "improvement is unlikely to be noise.", ""]
+        p = {key: "-" if o.get(key) is None else f"{o[key]:.3f}"
+             for key in ("wilcoxon_p", "sign_test_p", "std_wilcoxon_p")}
+        lines.append(f"| {name} | {part['description']} | {o['n_improved']} / {o.get('n_worse', '-')} "
+                     f"of {o['n_datasets']} | {o['mean_relative_improvement']:+.2%} | "
+                     f"{o['median_relative_improvement']:+.2%} | {o.get('worst', 0):+.2%} | {p['wilcoxon_p']} | "
+                     f"{p['sign_test_p']} | {o['n_std_smaller']}/{o['n_datasets']} | {p['std_wilcoxon_p']} |")
+    lines += ["", "Each dataset is one observation. Wilcoxon signed-rank test on the relative improvement and "
+              "sign test on improved vs worse datasets: p < 0.05 means the improvement is unlikely to be noise. "
+              "std Wilcoxon: the same test on log(std / std of the original), i.e. is the seed-to-seed spread "
+              "systematically different. Configs marked +topk score the same runs by the top-k ensemble, "
+              "so they cost no extra training.", ""]
     for name, part in summary["configs"].items():
         lines += [f"## {name}: {part['description']}", "",
                   f"| dataset | metric | {REFERENCE} | {name} | Δ | rel. | seeds better |",

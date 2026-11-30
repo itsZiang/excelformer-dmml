@@ -76,7 +76,8 @@ def build_optimizer(model: torch.nn.Module, lr: float) -> torch.optim.Optimizer:
 
 
 def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, mix_type: str,
-        beta: float, max_epochs: int, patience: int, ema_decay: float = 0.0, topk: int = 0) -> dict[str, Any]:
+        beta: float, max_epochs: int, patience: int, ema_decay: float = 0.0, topk: int = 0,
+        c_mixup_bandwidth: float = 0.0) -> dict[str, Any]:
     """Train the model on data["train"] with early stopping on validation (the authors' loop).
 
     Returns the training part of a result record: test score at the best validation epoch, best
@@ -84,7 +85,8 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
     Options (improvements.py), off by default:
       mix_type "feat_hid_mix": every batch uses Feat-Mix or Hid-Mix, at random;
       ema_decay > 0: an EMA of the weights (updated per epoch) is evaluated, selected and reported;
-      topk > 0: also the test score of the average prediction of the topk best validation epochs.
+      topk > 0: also the test score of the average prediction of the topk best validation epochs;
+      c_mixup_bandwidth > 0: on regression, Hid-Mix partners are drawn by C-Mixup (label distance).
     """
     X_train, y_train = data.X["train"].to(DEVICE), data.y["train"].to(DEVICE)
     X_eval = torch.cat([data.X["val"], data.X["test"]]).to(DEVICE)  # val and test in one pass
@@ -133,7 +135,11 @@ def fit(model: torch.nn.Module, data: data_utils.PreparedData, batch_size: int, 
                 batch_mix = mix_type
                 if mix_type == "feat_hid_mix":  # improvement 2: one of the two per batch
                     batch_mix = "feat_mix" if random.random() < 0.5 else "hidden_mix"
-                prediction, masks, shuffled = model(x, None, mixup=True, beta=beta, mtype=batch_mix)
+                if c_mixup_bandwidth > 0 and is_regression and batch_mix == "hidden_mix":  # improvement 7
+                    prediction, masks, shuffled = improvements.hidden_mix_forward(
+                        model, x, beta, improvements.c_mixup_partners(y, c_mixup_bandwidth))
+                else:
+                    prediction, masks, shuffled = model(x, None, mixup=True, beta=beta, mtype=batch_mix)
                 # Feat-Mix: lambda = MI-weighted share of features kept; Hid-Mix / naive: the mix rate.
                 lam = (mi_weights * masks).sum(1) if batch_mix == "feat_mix" else masks
                 y_shuffled = y[torch.as_tensor(shuffled, device=DEVICE)]

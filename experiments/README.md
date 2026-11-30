@@ -93,10 +93,22 @@ So sánh ExcelFormer **gốc** với ExcelFormer **sau cải tiến**, trực ti
 | `topk` | Lấy trung bình dự đoán của 5 epoch có validation tốt nhất: trung bình xác suất cho classification, trung bình giá trị cho regression. Không train thêm, dùng lại chính các run của `original` |
 | `combined` | Cả 4 cải tiến cùng lúc. Không chạy mặc định; thêm vào khi đã biết từng cải tiến riêng lẻ có tác dụng hay không |
 
+**Vòng 2 (mặc định của `run_improve.sh`).** Vòng 1 cho thấy trên bộ small, batch 512 lớn hơn số dòng train nên 125/160 run chỉ có **1 bước gradient mỗi epoch**. Trung vị chỉ 45 bước Adam (lr 1e-4) là tới best epoch, nên model gần như chưa được train. Tokenizer periodic giúp regression rất mạnh (yacht +27%, bodyfat +22%) nhưng sập trên vài bộ classification cực nhỏ (1.5M tham số tokenizer cho 61 dòng train).
+
+| config | thay đổi |
+|---|---|
+| `more_steps` | Giới hạn batch size ở `ceil(n_train / 4)` để mỗi epoch có ít nhất 4 bước gradient (patience 32 epoch khi đó tương ứng ≥128 bước). Các bộ đã đủ bước thì không đổi |
+| `hybrid` | Tokenizer GLU gốc **cộng** một nhánh periodic dùng **chung một** lớp linear cho mọi feature (PLR-lite): thêm khoảng 25k tham số thay vì 1.5M |
+| `c_mixup` | C-Mixup (Yao et al., NeurIPS 2022) cho regression: Hid-Mix chọn mẫu để trộn với xác suất `∝ exp(-(y_i - y_j)² / (2·0.5²))` (nhãn đã chuẩn hoá) thay vì ngẫu nhiên, để nhãn trộn vẫn hợp lý. Chỉ chạy trên 13 bộ regression; classification giữ nguyên |
+| `<config>+topk` | Cùng các run của `<config>`, chỉ báo cáo bằng top-5 ensemble (không train thêm) |
+| `round2` | `more_steps` + `hybrid` + `c_mixup` + top-k. Không chạy mặc định |
+
+Chi phí: `hybrid` và `c_mixup` có tốc độ gần như như bản gốc. `more_steps` làm số bước mỗi epoch tăng tới 4 lần trên bộ nhỏ (run vẫn chỉ vài chục giây).
+
 Tất cả đều không dùng các tuỳ chọn này nếu không bật: `train.py` khi chạy bình thường cho kết quả y hệt trước. Các thay đổi trong `train.py`:
 - vòng lặp train được tách thành `fit()`;
 - thêm mix type `feat_hid_mix`;
-- thêm tham số `ema_decay` và `topk`.
+- thêm tham số `ema_decay`, `topk` và `c_mixup_bandwidth`.
 
 ```bash
 python experiments/test_improvements.py       # kiểm tra, vài giây
@@ -109,6 +121,7 @@ bash experiments/run_improve.sh               # sửa CONFIGS / GROUP / SEEDS �
   - **Tổng quan:** với mỗi cải tiến, gồm
     - số dataset được cải thiện;
     - mức cải thiện tương đối trung bình và trung vị (%);
-    - số dataset có std giữa các seed nhỏ hơn;
-    - Wilcoxon p (p < 0.05 nghĩa là cải thiện khó có thể do nhiễu).
+    - dataset tệ nhất;
+    - Wilcoxon p và sign test p (p < 0.05 nghĩa là cải thiện khó có thể do nhiễu);
+    - số dataset có std giữa các seed nhỏ hơn, kèm Wilcoxon trên `log(std / std gốc)`.
   - **Từng dataset:** mean ± std của bản gốc và bản cải tiến, Δ, % thay đổi, số seed tốt hơn.
