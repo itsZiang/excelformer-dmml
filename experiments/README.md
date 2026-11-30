@@ -80,3 +80,55 @@ Hoặc gọi thẳng `python experiments/train.py` với flag. Một số flag h
   - batch size lúc evaluate lớn hơn.
 
   Mutual information dùng `random_state=0` để các seed và các lần chạy cho cùng một thứ tự feature (tác giả không đặt seed, nhưng cũng cache lại và dùng chung cho mọi seed).
+
+## Ablation SPA / IAI / GLU (Table 4 của paper)
+
+Paper so sánh các biến thể bằng average rank trên nhiều dataset. Ở đây không tính rank mà so sánh thẳng metric, **mean ± std qua 5 seed**, trên 4 dataset (`config.ABLATION_DATASETS`). Giống Table 4, **không dùng data augmentation**.
+
+| Dataset | Loại | Metric |
+|---|---|---|
+| `MagicTelescope` | large, binary | AUC (cao hơn là tốt) |
+| `Ailerons` | large, regression | RMSE theo đơn vị gốc (thấp hơn là tốt) |
+| `Absenteeism at work` | small, binary | AUC |
+| `boston_corrected` | small, regression | RMSE |
+
+**Baseline** theo paper (Sec. 6.4): ExcelFormer với self-attention thường, khởi tạo Kaiming bình thường, FFN dạng MLP thường. Mỗi thành phần được bật/tắt như sau (code ở `ablation_model.py`):
+
+| Thành phần | Bật (ExcelFormer) | Tắt (baseline) |
+|---|---|---|
+| **SPA** | mask causal trên các feature đã sắp theo MI: feature *i* chỉ nhìn feature *j ≤ i* | self-attention đầy đủ, không mask |
+| **IAI** | khởi tạo `W_q, W_k, W_v` và lớp linear đầu của khối FFN/GLU với scale 0.01, giống code tác giả | Kaiming uniform chuẩn, scale 1 (mặc định của `nn.Linear`) |
+| **GLU** | `Linear(d,2d)` rồi tanh-GLU | `Linear(d,d)` → ReLU → `Linear(d,d)`: cùng số trọng số 2d² |
+
+Phần còn lại giống nhau ở mọi biến thể: tokenizer GLU, head, tiền xử lý, optimizer, lịch lr, patience, batch size. Biến thể `spa_iai_glu` chính là ExcelFormer gốc, trùng từng tham số (đã có test kiểm tra).
+
+Các biến thể (`config.ABLATION_VARIANTS`): `baseline`, `iai`, `spa`, `spa_iai`, `spa_iai_glu` (mặc định), và thêm `glu` (baseline + GLU, dòng thứ 5 của Table 4).
+
+### Chạy trên Colab
+
+```bash
+cd <thư mục chứa ExcelFormer/ và experiments/>
+pip install -q category_encoders tomli tomli_w
+python experiments/test_ablation.py           # kiểm tra model, vài giây
+bash experiments/run_ablation.sh              # sửa VARIANTS / SEEDS / ... ở đầu file nếu cần
+```
+
+Hoặc gọi thẳng `python experiments/ablation.py` với các flag:
+- `--variants ...`
+- `--datasets ...`
+- `--seeds ...`
+- `--workers ...`
+- `--results DIR`
+- `--max-train-rows N`: chỉ dùng để chạy thử.
+
+Chạy thử nhanh: `python experiments/ablation.py --datasets boston_corrected --seeds 42 --max-epochs 2 --workers 1 --results /tmp/abl_smoke`.
+
+- **Resume:** run nào đã có `seed_*.json` thành công thì được bỏ qua. Bị ngắt thì chạy lại đúng lệnh cũ.
+- **Kết quả từng run:** `results/ablation/<group>/<dataset>/<variant>/seed_<seed>.json`, có cùng các trường như của `train.py`.
+- **Bảng tổng hợp:** `results/ablation/summary.md` (kèm `.csv` và `.json`). Mỗi dataset một bảng gồm:
+  - mean ± std;
+  - Δ so với baseline;
+  - số seed tốt hơn baseline (so cùng seed);
+  - ✓/✗ cho biết mean có tốt hơn baseline không.
+
+  Cuối file là bảng xu hướng: mỗi biến thể tốt hơn baseline trên mấy/4 dataset. Muốn tạo lại bảng mà không train thì chạy `python experiments/ablation.py --summarize-only`.

@@ -130,3 +130,27 @@ def batch_size(dataset_name: str, n_features: int) -> int:
 
 
 EVAL_BATCH_SIZE = 4096  # only affects speed, not results
+
+# --------------------------------------------------------------------------- ablation (paper Table 4)
+# No data augmentation. Each variant switches the three architectural components on or off:
+#   spa: semi-permeable attention (mask over the MI-sorted features) vs. vanilla self-attention
+#   iai: interaction-attenuated initialization (init_scale for W_q, W_k, W_v and the first FFN layer)
+#        vs. typical Kaiming initialization
+#   glu: tanh-GLU attentive module vs. a vanilla Linear -> ReLU -> Linear FFN
+# See ablation_model.py; "spa_iai_glu" is the full ExcelFormer.
+ABLATION_VARIANTS = {
+    "baseline":    {"spa": False, "iai": False, "glu": False},
+    "spa":         {"spa": True,  "iai": False, "glu": False},
+    "iai":         {"spa": False, "iai": True,  "glu": False},
+    "spa_iai":     {"spa": True,  "iai": True,  "glu": False},
+    "glu":         {"spa": False, "iai": False, "glu": True},
+    "spa_iai_glu": {"spa": True,  "iai": True,  "glu": True},
+}
+ABLATION_DEFAULT_VARIANTS = ["baseline", "iai", "spa", "spa_iai", "spa_iai_glu"]
+# One dataset per kind: (group, folder name)
+ABLATION_DATASETS = [
+    ("large", "MagicTelescope"),       # binary classification, 10 features
+    ("large", "Ailerons"),             # regression, 33 features
+    ("small", "Absenteeism at work"),  # binary classification, 20 features
+    ("small", "boston_corrected"),     # regression, 19 features
+]
